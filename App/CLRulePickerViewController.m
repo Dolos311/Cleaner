@@ -126,6 +126,8 @@ static BOOL cl_picker_path_inside_container(NSString *path, NSString *container)
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+    self.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain target:nil action:nil];
     self.title = @"选择目录";
     if (_editingRule) {
         // Prefill the scope + filters from the rule being edited.
