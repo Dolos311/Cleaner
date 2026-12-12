@@ -61,11 +61,11 @@ NSArray<NSDictionary<NSString *, NSString *> *> *cl_file_accessible_roots(void)
 {
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject ?: NSHomeDirectory();
     return @[
-        @{@"title": @"应用文档", @"path": docs, @"icon": @"folder.fill"},
         @{@"title": @"媒体目录", @"path": @"/private/var/mobile/Media", @"icon": @"photo.on.rectangle"},
         @{@"title": @"应用容器", @"path": @"/private/var/mobile/Containers/Data/Application", @"icon": @"app.dashed"},
         @{@"title": @"共享容器", @"path": @"/private/var/mobile/Containers/Shared/AppGroup", @"icon": @"square.stack.3d.up"},
         @{@"title": @"Mobile 主目录", @"path": @"/private/var/mobile", @"icon": @"internaldrive"},
+        @{@"title": @"应用文档", @"path": docs, @"icon": @"folder.fill"},
     ];
 }
 
