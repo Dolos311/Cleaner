@@ -44,19 +44,22 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
     _presets = cl_custom_clean_presets();
     [self reloadModel];
     UILabel *status = [UILabel new];
-    status.font = [UIFont systemFontOfSize:14];
+    status.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     status.textColor = UIColor.secondaryLabelColor;
+    status.textAlignment = NSTextAlignmentCenter;
     status.numberOfLines = 0;
-    status.text = @"";
     _statusLabel = status;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 32)];
-    status.frame = CGRectMake(20, 4, header.bounds.size.width - 40, 24);
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 28)];
+    status.frame = CGRectMake(20, 4, header.bounds.size.width - 40, 20);
     status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [header addSubview:status];
     self.tableView.tableHeaderView = header;
     UIBarButtonItem *run = [[UIBarButtonItem alloc] initWithTitle:@"开始清理" style:cl_primary_button_style()
                                                            target:self action:@selector(runTapped)];
-    self.navigationItem.rightBarButtonItem = run;
+    UIBarButtonItem *add = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                                                                         target:self action:@selector(addRule)];
+    add.accessibilityLabel = @"添加规则";
+    self.navigationItem.rightBarButtonItems = @[run, add];
     [self updateRunButton];
 }
 
@@ -71,12 +74,10 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
 {
     NSUInteger enabledCount = 0;
     for (NSDictionary *rule in _rules) if ([rule[CLCustomRuleEnabledKey] boolValue]) enabledCount++;
-    self.navigationItem.rightBarButtonItem.enabled = enabledCount > 0 && !_running;
-    if (!_running) {
-        _statusLabel.text = _rules.count
-            ? [NSString stringWithFormat:@"已启用 %lu / %lu 条规则", (unsigned long)enabledCount, (unsigned long)_rules.count]
-            : @"暂无规则";
-    }
+    UIBarButtonItem *runBtn = self.navigationItem.rightBarButtonItems.firstObject;
+    runBtn.enabled = enabledCount > 0 && !_running;
+    UIBarButtonItem *addBtn = self.navigationItem.rightBarButtonItems.count > 1 ? self.navigationItem.rightBarButtonItems[1] : nil;
+    addBtn.enabled = !_running;
 }
 
 #pragma mark - Table
@@ -92,7 +93,11 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
 {
-    if (section == CLCustomSectionRules) return @"规则";
+    if (section == CLCustomSectionRules) {
+        NSUInteger en = 0;
+        for (NSDictionary *r in _rules) if ([r[CLCustomRuleEnabledKey] boolValue]) en++;
+        return _rules.count ? [NSString stringWithFormat:@"规则（已启用 %lu / %lu）", (unsigned long)en, (unsigned long)_rules.count] : @"规则";
+    }
     if (section == CLCustomSectionPresets) return @"预设";
     return @"排除（永不清理）";
 }
