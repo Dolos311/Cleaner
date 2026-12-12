@@ -11,6 +11,7 @@
 #import "CLGrant.h"
 #import "CLScan.h"
 #import "CLUI.h"
+#import "CLWhitelist.h"
 
 // Scan progress fraction from a progress string like
 // "正在测量应用 23/114…". -1 when the string carries no N/M (e.g. the
@@ -64,16 +65,6 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
     }
     if (hasCrashLogs) return @"删除崩溃日志";
     return @"删除选中的缓存目标";
-}
-
-static NSString *CLCacheFooterScope(NSArray<CLCacheItem *> *items)
-{
-    BOOL hasApps = NO, hasCrashLogs = NO;
-    CLCacheSelectionCategories(items, &hasApps, &hasCrashLogs, NULL);
-    if (hasApps && hasCrashLogs) return @"清理 Library/Caches、tmp 与崩溃日志，不保留备份。";
-    if (hasApps) return @"清理 Library/Caches 与 tmp，不保留备份。";
-    if (hasCrashLogs) return @"删除崩溃日志，不保留备份。";
-    return @"不保留备份。";
 }
 
 @interface CLCleanerCell : UITableViewCell
@@ -463,6 +454,12 @@ static NSString *CLCacheFooterScope(NSArray<CLCacheItem *> *items)
                 [[CLCacheStore shared] setScanning:NO];
                 return;
             }
+            CLWhitelist *wl = [CLWhitelist shared];
+            for (CLCacheItem *item in items) {
+                if (!item.limited && [wl isWhitelisted:item.bundleID]) {
+                    item.selected = NO;
+                }
+            }
             strongSelf->_items = items;
             [strongSelf rebuildVisibleItems];
             strongSelf->_scanning = NO;
@@ -524,10 +521,9 @@ static NSString *CLCacheFooterScope(NSArray<CLCacheItem *> *items)
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
-    if (section == 0 || !_items.count) return nil;
-    NSArray<CLCacheItem *> *selected = [_items filteredArrayUsingPredicate:
-        [NSPredicate predicateWithFormat:@"selected == YES"]];
-    return [CLCacheFooterScope(selected) stringByAppendingString:@" 请先关闭正在运行的应用。"];
+    (void)tableView;
+    (void)section;
+    return nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -567,7 +563,9 @@ static NSString *CLCacheFooterScope(NSArray<CLCacheItem *> *items)
     } else {
         NSString *cache = item.cacheKnown ? cl_size_text(item.cacheBytes) : @"未知";
         NSString *temp = item.tempKnown ? cl_size_text(item.tempBytes) : @"未知";
-        cell.detailLabel.text = [NSString stringWithFormat:@"缓存 %@ · 临时 %@%@", cache, temp,
+        BOOL trusted = [[CLWhitelist shared] isWhitelisted:item.bundleID];
+        cell.detailLabel.text = [NSString stringWithFormat:@"缓存 %@ · 临时 %@%@%@", cache, temp,
+                                 trusted ? @" · 已信任" : @"",
                                  item.limited ? @" · 访问受限" : @""];
     }
     cell.sizeLabel.text = cl_size_text(item.bytes);
@@ -687,18 +685,37 @@ static NSString *CLCacheFooterScope(NSArray<CLCacheItem *> *items)
 {
     NSMutableArray<CLCacheItem *> *selected = [NSMutableArray new];
     unsigned long long sel = 0;
+    NSUInteger targetCount = 0;
+    NSUInteger trustedCount = 0;
+    CLWhitelist *wl = [CLWhitelist shared];
     for (CLCacheItem *item in _items) {
         if (!item.selected) continue;
         [selected addObject:item];
         sel += item.bytes;
+        targetCount += item.targetRecords.count;
+        if ([wl isWhitelisted:item.bundleID]) trustedCount++;
     }
     if (!selected.count) return;
-    NSString *msg = [NSString stringWithFormat:@"%@，共约 %@。无法撤销，不保留备份。请先关闭选中的应用；清理中可在应用间停止。",
-                     CLCacheConfirmationScope(selected), cl_size_text(sel)];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清理缓存？" message:msg
+    NSMutableString *preview = [NSMutableString new];
+    NSUInteger previewLimit = MIN(selected.count, (NSUInteger)5);
+    for (NSUInteger i = 0; i < previewLimit; i++) {
+        CLCacheItem *it = selected[i];
+        [preview appendFormat:@"• %@（%@）\n", it.name, cl_size_text(it.bytes)];
+    }
+    if (selected.count > previewLimit) {
+        [preview appendFormat:@"… 等共 %lu 项\n", (unsigned long)selected.count];
+    }
+    NSString *trustNote = trustedCount > 0
+        ? [NSString stringWithFormat:@"\n含 %lu 个白名单应用（仅清理安全缓存）", (unsigned long)trustedCount]
+        : @"";
+    NSString *msg = [NSString stringWithFormat:
+                     @"Safe 安全模式 · %@\n预计释放：%@（%lu 个目标目录）%@\n\n%@数据库、聊天记录、账号配置与个人文件默认受保护。",
+                     CLCacheConfirmationScope(selected), cl_size_text(sel),
+                     (unsigned long)targetCount, trustNote, preview];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清理前预览" message:msg
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *__unused a) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"立即清理" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *__unused a) {
         [self clean];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -773,7 +790,11 @@ static NSString *CLCacheFooterScope(NSArray<CLCacheItem *> *items)
                     cl_log(@"clean: stopped before %@ because %@", record.path, reason ?: @"身份校验失败");
                     break;
                 }
-                if (!cl_purge_contents_cancellable(record.path, &freed, cancellation)) {
+                BOOL whitelisted = [[CLWhitelist shared] isWhitelisted:item.bundleID];
+                BOOL purged = item.containerPath.length
+                    ? cl_purge_safe_target(record.path, item.containerPath, whitelisted, &freed, NULL, cancellation)
+                    : cl_purge_contents_cancellable(record.path, &freed, cancellation);
+                if (!purged) {
                     allOk = NO;
                     itemOk = NO;
                     if (cancellation.isCancelled) { cancelled = YES; break; }
