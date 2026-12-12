@@ -5,6 +5,7 @@
 #import "CLCache.h"
 #import "CLGrant.h"
 #import "CLScan.h"
+#import "CLWhitelist.h"
 #import "CLSafety.h"
 #import "CLLaunchServices.h"
 #import <dirent.h>
@@ -195,6 +196,122 @@ BOOL cl_purge_contents_cancellable(NSString *dir, unsigned long long *freed, CLS
 BOOL cl_purge_contents(NSString *dir, unsigned long long *freed)
 {
     return cl_purge_contents_cancellable(dir, freed, nil);
+}
+
+static BOOL cl_purge_safe_fd(int fd, NSString *path, NSString *relPrefix, BOOL appWhitelisted,
+                             unsigned long long *freed, NSUInteger *protectedSkipped,
+                             BOOL *keptProtectedChildOut, CLScanCancellation *cancellation)
+{
+    int listing = dup(fd);
+    if (listing < 0) return NO;
+    DIR *dir = fdopendir(listing);
+    if (!dir) { close(listing); return NO; }
+    BOOL ok = YES;
+    BOOL keptAny = NO;
+    for (;;) {
+        if (cancellation.isCancelled) { ok = NO; break; }
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { if (errno) ok = NO; break; }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        NSString *name = [NSFileManager.defaultManager stringWithFileSystemRepresentation:entry->d_name length:strlen(entry->d_name)];
+        if (!name) { ok = NO; break; }
+        if (!cl_purge_root_matches(path, fd)) { ok = NO; break; }
+
+        const char *cName = name.fileSystemRepresentation;
+        struct stat before, current;
+        if (fstatat(fd, cName, &before, AT_SYMLINK_NOFOLLOW) != 0) {
+            if (errno != ENOENT) ok = NO;
+            continue;
+        }
+        BOOL isDir = S_ISDIR(before.st_mode);
+        NSString *childRel = relPrefix.length ? [relPrefix stringByAppendingPathComponent:name] : name;
+        NSString *childPath = [path stringByAppendingPathComponent:name];
+
+        CLDataSafetyClass safety = cl_classify_data_safety(childRel, isDir, appWhitelisted);
+        if (!cl_data_safety_allows_clean(safety, appWhitelisted)) {
+            if (protectedSkipped) (*protectedSkipped)++;
+            keptAny = YES;
+            continue;
+        }
+
+        if (isDir) {
+            int child = openat(fd, cName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+            if (child < 0 && cl_is_denied(errno) && cl_grant(childPath))
+                child = openat(fd, cName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+            if (child < 0) { ok = NO; continue; }
+            BOOL childKept = NO;
+            BOOL subOk = fstat(child, &current) == 0 && CLSameObject(&before, &current) &&
+                cl_purge_root_matches(childPath, child) &&
+                cl_purge_safe_fd(child, childPath, childRel, appWhitelisted, freed, protectedSkipped, &childKept, cancellation);
+            close(child);
+            if (!subOk) { ok = NO; continue; }
+            if (childKept) {
+                keptAny = YES;
+                continue;
+            }
+        }
+
+        if (fstatat(fd, cName, &current, AT_SYMLINK_NOFOLLOW) != 0 || !CLSameObject(&before, &current) ||
+            (current.st_mode & S_IFMT) != (before.st_mode & S_IFMT)) {
+            ok = NO;
+            continue;
+        }
+        int rc = unlinkat(fd, cName, isDir ? AT_REMOVEDIR : 0);
+        if (rc != 0 && cl_is_denied(errno) && cl_grant(path)) {
+            if (fstatat(fd, cName, &current, AT_SYMLINK_NOFOLLOW) != 0 || !CLSameObject(&before, &current)) {
+                ok = NO;
+                continue;
+            }
+            rc = unlinkat(fd, cName, isDir ? AT_REMOVEDIR : 0);
+        }
+        if (rc == 0 && !isDir && freed) *freed += (unsigned long long)before.st_size;
+        if (rc != 0) {
+            if (errno == ENOTEMPTY) keptAny = YES;
+            else ok = NO;
+        }
+    }
+    if (closedir(dir) != 0) ok = NO;
+    if (keptProtectedChildOut) *keptProtectedChildOut = keptAny;
+    return ok;
+}
+
+BOOL cl_purge_safe_target(NSString *targetDir, NSString *containerPath, BOOL appWhitelisted,
+                          unsigned long long *freed, NSUInteger *protectedSkipped,
+                          CLScanCancellation *cancellation)
+{
+    if (cancellation.isCancelled) return NO;
+    NSString *canonTarget = CLCanonicalVarPath(targetDir);
+    NSString *canonContainer = CLCanonicalVarPath(containerPath);
+    if (!CLAbsolutePathGrammar(canonTarget) || !CLAbsolutePathGrammar(canonContainer)) return NO;
+
+    NSString *relPrefix = @"";
+    NSString *containerPrefix = [canonContainer hasSuffix:@"/"] ? canonContainer : [canonContainer stringByAppendingString:@"/"];
+    if ([canonTarget hasPrefix:containerPrefix]) {
+        relPrefix = [canonTarget substringFromIndex:containerPrefix.length];
+    } else if ([canonTarget isEqualToString:canonContainer]) {
+        return NO; // Never purge the container root itself.
+    } else {
+        // Fallback for non-container targets like CrashLogs
+        return cl_purge_contents_cancellable(targetDir, freed, cancellation);
+    }
+
+    CLDataSafetyClass rootSafety = cl_classify_data_safety(relPrefix, YES, appWhitelisted);
+    if (!cl_data_safety_allows_clean(rootSafety, appWhitelisted)) {
+        if (protectedSkipped) (*protectedSkipped)++;
+        return YES;
+    }
+
+    int fd = cl_open_directory(targetDir);
+    if (fd < 0) {
+        if (errno == ENOENT) return YES;
+        cl_log(@"safe purge: %@ -> inaccessible (%@)", targetDir, cl_errno(errno));
+        return NO;
+    }
+    BOOL kept = NO;
+    BOOL ok = cl_purge_safe_fd(fd, targetDir, relPrefix, appWhitelisted, freed, protectedSkipped, &kept, cancellation);
+    close(fd);
+    return ok;
 }
 
 // Per-folder cleaning (directory view swipe action) and custom cleaning
