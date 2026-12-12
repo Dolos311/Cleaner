@@ -5,6 +5,7 @@
 
 #import "CLCustomClean.h"
 #import "CLLaunchServices.h"
+#import "CLWhitelist.h"
 
 NSString *const CLCustomRuleIDKey = @"ruleID";
 NSString *const CLCustomRuleBundleIDKey = @"bundleID";
@@ -321,7 +322,7 @@ BOOL cl_custom_clean_validate_folder_pattern(NSString *pattern, NSString **reaso
     // Library/Preferences would reset the app, not clean its cache.
     NSArray<NSString *> *parts = std.pathComponents;
     if (parts.count >= 2 && [parts[0] isEqualToString:@"Library"] &&
-        [@[@"Preferences", @"SyncedPreferences", @"Cookies", @"Saved Application State"] containsObject:parts[1]]) {
+        [@[@"Preferences", @"SyncedPreferences", @"Cookies", @"Saved Application State", @"Keychains", @"TCC", @"Health"] containsObject:parts[1]]) {
         if (reason) *reason = @"不能清理应用的设置文件夹（Preferences、Cookies 等）";
         return NO;
     }
@@ -517,6 +518,7 @@ static NSDictionary *cl_custom_clean_apply_rule(NSArray<CLCacheItem *> *apps, NS
         if (app.crashLogs || !app.containerPath.length) continue;
         if (![bid isEqualToString:@"*"] && ![app.bundleID isEqualToString:bid]) continue;
         if ([excludedApps containsObject:app.bundleID]) continue;
+        BOOL whitelisted = [[CLWhitelist shared] isWhitelisted:app.bundleID];
         NSString *container = app.containerPath;
         NSUInteger matchedBefore = matched;
         if ([kind isEqualToString:@"folder"] ||
@@ -526,6 +528,7 @@ static NSDictionary *cl_custom_clean_apply_rule(NSArray<CLCacheItem *> *apps, NS
             // scope also means all): purge the whole directory's contents.
             if (!cl_custom_clean_validate_folder_pattern(pattern, &reason)) { failed++; continue; }
             if ([excludedFolders containsObject:pattern]) continue;
+            if (whitelisted && cl_custom_clean_folder_is_user_data(pattern)) continue;
             if (cl_custom_clean_folder_is_user_data(pattern)) {
                 NSString *w = [NSString stringWithFormat:@"%@（%@）不是缓存目录，已按规则清理",
                                pattern, app.name];
@@ -567,6 +570,7 @@ static NSDictionary *cl_custom_clean_apply_rule(NSArray<CLCacheItem *> *apps, NS
             // container, e.g. Documents/Downloads).
             if (!cl_custom_clean_validate_folder_pattern(pattern, &reason)) { failed++; continue; }
             if ([excludedFolders containsObject:pattern]) continue;
+            if (whitelisted && cl_custom_clean_folder_is_user_data(pattern)) continue;
             if (cl_custom_clean_folder_is_user_data(pattern)) {
                 NSString *w = [NSString stringWithFormat:@"%@（%@）不是缓存目录，已按规则清理",
                                pattern, app.name];
