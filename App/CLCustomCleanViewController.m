@@ -16,6 +16,7 @@
 #import "CLCustomClean.h"
 #import "CLLaunchServices.h"
 #import "CLRulePickerViewController.h"
+#import "CLRuleEditorViewController.h"
 #import "CLUI.h"
 
 typedef NS_ENUM(NSInteger, CLCustomSection) {
@@ -46,10 +47,10 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
     status.font = [UIFont systemFontOfSize:14];
     status.textColor = UIColor.secondaryLabelColor;
     status.numberOfLines = 0;
-    status.text = @"规则按添加顺序执行。文件夹规则只清理容器内的子文件夹；扩展名与文件名规则只清理 Library/Caches 与 tmp。";
+    status.text = @"";
     _statusLabel = status;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 52)];
-    status.frame = CGRectMake(20, 8, header.bounds.size.width - 40, 36);
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 32)];
+    status.frame = CGRectMake(20, 4, header.bounds.size.width - 40, 24);
     status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [header addSubview:status];
     self.tableView.tableHeaderView = header;
@@ -68,9 +69,14 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
 
 - (void)updateRunButton
 {
-    BOOL anyEnabled = NO;
-    for (NSDictionary *rule in _rules) if ([rule[CLCustomRuleEnabledKey] boolValue]) { anyEnabled = YES; break; }
-    self.navigationItem.rightBarButtonItem.enabled = anyEnabled && !_running;
+    NSUInteger enabledCount = 0;
+    for (NSDictionary *rule in _rules) if ([rule[CLCustomRuleEnabledKey] boolValue]) enabledCount++;
+    self.navigationItem.rightBarButtonItem.enabled = enabledCount > 0 && !_running;
+    if (!_running) {
+        _statusLabel.text = _rules.count
+            ? [NSString stringWithFormat:@"已启用 %lu / %lu 条规则", (unsigned long)enabledCount, (unsigned long)_rules.count]
+            : @"暂无规则";
+    }
 }
 
 #pragma mark - Table
@@ -118,6 +124,12 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
         // scope) on the main line, the filters + state on the second
         // line, so a long rule still reads clearly instead of running
         // into one unreadable line.
+        NSString *rKind = rule[CLCustomRuleKindKey];
+        NSString *rIcon = ([rKind isEqualToString:@"directory"] || [rKind isEqualToString:@"folder"])
+            ? @"folder.badge.minus"
+            : ([rKind isEqualToString:@"name"] ? @"textformat.abc" : @"doc.badge.ellipsis");
+        c.image = [UIImage systemImageNamed:rIcon];
+        c.imageProperties.tintColor = [rule[CLCustomRuleEnabledKey] boolValue] ? UIColor.systemBlueColor : UIColor.tertiaryLabelColor;
         c.text = cl_custom_clean_rule_title(rule);
         c.textProperties.numberOfLines = 0;
         NSString *filters = cl_custom_clean_rule_filters_text(rule);
@@ -134,6 +146,10 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
     }
     if (indexPath.section == CLCustomSectionPresets) {
         NSDictionary *preset = _presets[(NSUInteger)indexPath.row];
+        NSArray<NSString *> *presetIcons = @[@"film", @"photo.on.rectangle", @"doc.text.magnifyingglass", @"clock.arrow.circlepath"];
+        NSString *pIcon = indexPath.row < (NSInteger)presetIcons.count ? presetIcons[(NSUInteger)indexPath.row] : @"sparkles";
+        c.image = [UIImage systemImageNamed:pIcon];
+        c.imageProperties.tintColor = UIColor.systemIndigoColor;
         c.text = preset[CLCustomPresetTitleKey];
         c.secondaryText = preset[CLCustomPresetDetailKey];
         c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
@@ -239,12 +255,9 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
     BOOL enabled = [rule[CLCustomRuleEnabledKey] boolValue];
     // v2.5: directory/folder rules can be edited in the picker (prefilled);
     // extension/name rules keep preview/toggle/delete only.
-    NSString *kind = rule[CLCustomRuleKindKey];
-    if ([kind isEqualToString:@"directory"] || [kind isEqualToString:@"folder"]) {
-        [sheet addAction:[UIAlertAction actionWithTitle:@"编辑这条规则" style:UIAlertActionStyleDefault handler:^(UIAlertAction *__unused a) {
-            [weakSelf editRule:rule];
-        }]];
-    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"编辑这条规则" style:UIAlertActionStyleDefault handler:^(UIAlertAction *__unused a) {
+        [weakSelf editRule:rule];
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:enabled ? @"停用这条规则" : @"启用这条规则"
                                               style:UIAlertActionStyleDefault handler:^(UIAlertAction *__unused a) {
         typeof(self) strongSelf = weakSelf;
@@ -433,35 +446,16 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
 // conditions), and confirm with 选择 — the rule joins future cleaning.
 - (void)addRule
 {
-    if (![CLCacheStore shared].items.count) {
-        cl_alert(self, @"没有已扫描的应用", @"请先去清理页扫描一次，再回来添加规则。");
-        return;
-    }
-    CLRulePickerViewController *picker = [[CLRulePickerViewController alloc] init];
+    CLRuleEditorViewController *editor = [[CLRuleEditorViewController alloc] initWithRule:nil];
     __weak typeof(self) weakSelf = self;
-    picker.onSaved = ^{
+    editor.onSaved = ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        // v2.6: the new rule slides in instead of the whole list
-        // flashing. (The first rule also changes the section footer —
-        // from the empty-rules text — so that one reloads the section.)
-        NSUInteger before = strongSelf->_rules.count;
         [strongSelf reloadModel];
-        if (before == 0) {
-            [strongSelf.tableView reloadData];
-        } else if (strongSelf->_rules.count == before + 1) {
-            NSIndexPath *ip = [NSIndexPath indexPathForRow:(NSInteger)(strongSelf->_rules.count - 1)
-                                                  inSection:CLCustomSectionRules];
-            [strongSelf.tableView insertRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationAutomatic];
-        } else {
-            // The count did not grow by exactly one (should not happen —
-            // the picker appends one rule) — reload rather than risk a
-            // table inconsistency crash.
-            [strongSelf.tableView reloadData];
-        }
+        [strongSelf.tableView reloadData];
         [strongSelf updateRunButton];
     };
-    [self.navigationController pushViewController:picker animated:YES];
+    [self.navigationController pushViewController:editor animated:YES];
 }
 
 // v2.5: edit a directory/folder rule in the picker, prefilled. Saving
@@ -469,37 +463,16 @@ typedef NS_ENUM(NSInteger, CLCustomSection) {
 // app must be scanned — otherwise the prefill has nowhere to go.
 - (void)editRule:(NSDictionary *)rule
 {
-    NSString *bid = rule[CLCustomRuleBundleIDKey];
-    BOOL scanned = NO;
-    for (CLCacheItem *app in [self scannedApps]) {
-        if ([app.bundleID isEqualToString:bid]) { scanned = YES; break; }
-    }
-    if (!scanned) {
-        cl_alert(self, @"找不到这个应用", @"这条规则的应用没有扫描结果，请先去清理页扫描一次，再回来编辑。");
-        return;
-    }
-    CLRulePickerViewController *picker = [[CLRulePickerViewController alloc] initWithRule:rule];
+    CLRuleEditorViewController *editor = [[CLRuleEditorViewController alloc] initWithRule:rule];
     __weak typeof(self) weakSelf = self;
-    picker.onSaved = ^{
+    editor.onSaved = ^{
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
-        // v2.6: the edited rule updates in place (same UUID) instead of
-        // the whole list flashing.
         [strongSelf reloadModel];
-        NSUInteger row = NSNotFound;
-        NSString *uuid = rule[CLCustomRuleIDKey];
-        for (NSUInteger i = 0; i < strongSelf->_rules.count; i++) {
-            if ([strongSelf->_rules[i][CLCustomRuleIDKey] isEqualToString:uuid]) { row = i; break; }
-        }
-        if (row != NSNotFound) {
-            NSIndexPath *ip = [NSIndexPath indexPathForRow:(NSInteger)row inSection:CLCustomSectionRules];
-            [strongSelf.tableView reloadRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationFade];
-        } else {
-            [strongSelf.tableView reloadData];
-        }
+        [strongSelf.tableView reloadData];
         [strongSelf updateRunButton];
     };
-    [self.navigationController pushViewController:picker animated:YES];
+    [self.navigationController pushViewController:editor animated:YES];
 }
 
 #pragma mark - Presets
