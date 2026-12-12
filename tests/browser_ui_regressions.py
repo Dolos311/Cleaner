@@ -873,6 +873,14 @@ require(intents, "openAppWhenRun: Bool = false", "shortcut runs without opening 
 require(intents, "authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed", "shortcut allows background execution")
 require(intents, "ProvidesDialog", "shortcut returns dialog result")
 
+# --- Cleaner 1.0: wq fallback, combined Home pill (logs+settings), minimal back button ---
+require(grant, "cl_wq_grant", "worse_query fallback inside cl_grant")
+require(home, "combinedRightBarItem", "combined oval logs + settings bar button")
+require(home, "openLogs", "home opens logs from combined bar button")
+for rel in ("CLFileManagerViewController.m", "CLAppDirectoryViewController.m", "CLRulePickerViewController.m"):
+    require(read(APP / rel), "UINavigationItemBackButtonDisplayModeMinimal", f"minimal back button in {rel}")
+require(read(APP / "CLFileManagerViewController.m"), "viewWillDisappear:", "toolbar cleanup on leave")
+
 # --- No emoji anywhere in the app sources (long-term rule). ---
 emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
 for path in list(APP.glob("*.m")) + list(APP.glob("*.h")) + \
