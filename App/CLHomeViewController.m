@@ -38,6 +38,7 @@
 #import "CLGrant.h"
 #import "CLHotd0gAdapter.h"
 #import "CLSettingsViewController.h"
+#import "CLLogViewController.h"
 #import "CLUI.h"
 #import <sys/sysctl.h>
 
@@ -153,6 +154,13 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
 
 @implementation CLHomeViewController
 
+- (void)openLogs
+{
+    CLLogViewController *logs = [CLLogViewController new];
+    logs.hidesBottomBarWhenPushed = YES;
+    [self.navigationController pushViewController:logs animated:YES];
+}
+
 - (void)openSettings
 {
     CLSettingsViewController *settings = [CLSettingsViewController new];
@@ -160,16 +168,47 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     [self.navigationController pushViewController:settings animated:YES];
 }
 
+- (UIBarButtonItem *)combinedRightBarItem
+{
+    UIButton *logBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [logBtn setImage:[UIImage systemImageNamed:@"doc.text"] forState:UIControlStateNormal];
+    logBtn.accessibilityLabel = @"日志";
+    [logBtn addTarget:self action:@selector(openLogs) forControlEvents:UIControlEventTouchUpInside];
+    logBtn.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIView *sep = [UIView new];
+    sep.backgroundColor = [UIColor.separatorColor colorWithAlphaComponent:0.45];
+    sep.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIButton *setBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [setBtn setImage:[UIImage systemImageNamed:@"gearshape"] forState:UIControlStateNormal];
+    setBtn.accessibilityLabel = @"设置";
+    [setBtn addTarget:self action:@selector(openSettings) forControlEvents:UIControlEventTouchUpInside];
+    setBtn.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIStackView *pill = [[UIStackView alloc] initWithArrangedSubviews:@[logBtn, sep, setBtn]];
+    pill.axis = UILayoutConstraintAxisHorizontal;
+    pill.alignment = UIStackViewAlignmentCenter;
+    pill.spacing = 2;
+    pill.layoutMargins = UIEdgeInsetsMake(0, 4, 0, 4);
+    pill.layoutMarginsRelativeArrangement = YES;
+    pill.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [logBtn.widthAnchor constraintEqualToConstant:34],
+        [logBtn.heightAnchor constraintEqualToConstant:34],
+        [sep.widthAnchor constraintEqualToConstant:1],
+        [sep.heightAnchor constraintEqualToConstant:16],
+        [setBtn.widthAnchor constraintEqualToConstant:34],
+        [setBtn.heightAnchor constraintEqualToConstant:34],
+    ]];
+    return [[UIBarButtonItem alloc] initWithCustomView:pill];
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    UIBarButtonItem *settingsBtn = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
-                                                                    style:UIBarButtonItemStylePlain
-                                                                   target:self
-                                                                   action:@selector(openSettings)];
-    settingsBtn.accessibilityLabel = @"设置";
-    self.navigationItem.rightBarButtonItem = settingsBtn;
+    self.navigationItem.rightBarButtonItem = [self combinedRightBarItem];
     [self buildUI];
     [self refreshFromStore];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshFromStore)
@@ -299,7 +338,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
             self.statusCard.backgroundColor = [self cardColorLight:0xDFFAE4 dark:0x1A3825];
             self.statusTitleLabel.text = @"已授权";
             self.statusTitleLabel.textColor = UIColor.labelColor;
-            self.statusModeLabel.text = self.hotd0gAvailable ? @"hotd0g 沙盒模式" : @"沙盒模式";
+            self.statusModeLabel.text = [NSString stringWithFormat:@"%@ 沙盒模式", cl_active_sandbox_backend()];
             self.statusModeLabel.textColor = UIColor.labelColor;
             self.statusVersionLabel.textColor = UIColor.labelColor;
             self.checkBadgeView.hidden = NO;
