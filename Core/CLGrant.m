@@ -27,6 +27,7 @@
 #import <string.h>
 #import <stdatomic.h>
 #import <sys/clonefile.h>
+#import <sys/file.h>
 #import <sys/stat.h>
 #import <sys/sysctl.h>
 #import <sys/mount.h>
@@ -103,13 +104,28 @@ NSString *cl_app_group(void)
     return group;
 }
 
-#pragma mark - hotd0g sandbox grant
+#pragma mark - hotd0g + worse_query sandbox grant
 
 static void cl_release_handle(int64_t handle);
+static NSString *gCLActiveBackend = nil;
+
+NSString *cl_os_build(void)
+{
+    char build[32] = {0};
+    size_t len = sizeof(build) - 1;
+    return sysctlbyname("kern.osversion", build, &len, NULL, 0) == 0 ? @(build) : nil;
+}
+
+static BOOL cl_wq_supported(void)
+{
+    NSString *build = cl_os_build();
+    return !(build && CLWorseQueryPatchedBuild(build));
+}
 
 BOOL cl_system_areas_reachable(void)
 {
-    return cl_hotd0g_is_available();
+    if (cl_hotd0g_is_available()) return YES;
+    return cl_wq_supported() && NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27;
 }
 
 BOOL cl_hotd0g_active(void)
@@ -119,22 +135,170 @@ BOOL cl_hotd0g_active(void)
 
 NSString *cl_active_sandbox_backend(void)
 {
+    if (gCLActiveBackend.length) return gCLActiveBackend;
     return cl_hotd0g_is_available() ? @"hotd0g" : @"受限";
-}
-
-NSString *cl_os_build(void)
-{
-    char build[32] = {0};
-    size_t len = sizeof(build) - 1;
-    return sysctlbyname("kern.osversion", build, &len, NULL, 0) == 0 ? @(build) : nil;
 }
 
 typedef void *(*cq_create_fn)(void);
 typedef void (*cq_set_u64_fn)(void *, uint64_t);
+typedef void (*cq_set_ids_fn)(void *, xpc_object_t);
+typedef void *(*cq_result_fn)(void *);
 typedef void (*cq_free_fn)(void *);
+typedef char *(*cq_token_fn)(void *);
+typedef int64_t (*ext_consume_fn)(const char *);
 typedef void (*cq_iterate_fn)(void *, bool (^)(void *));
 typedef const char *(*co_get_path_fn)(void *);
 typedef const char *(*co_get_id_fn)(void *);
+
+static int64_t cl_query_token(NSString *group, BOOL altFlags)
+{
+    static void *mgr;
+    static cq_create_fn create;
+    static cq_set_u64_fn setClass, setFlags, setPart;
+    static cq_set_ids_fn setGroups;
+    static cq_result_fn single;
+    static cq_free_fn freeQuery;
+    static cq_token_fn copyToken;
+    static ext_consume_fn consume;
+    if (!mgr) {
+        mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
+        if (!mgr) return -2;
+        create = (cq_create_fn)dlsym(mgr, "container_query_create");
+        setClass = (cq_set_u64_fn)dlsym(mgr, "container_query_set_class");
+        setGroups = (cq_set_ids_fn)dlsym(mgr, "container_query_set_group_identifiers");
+        setFlags = (cq_set_u64_fn)dlsym(mgr, "container_query_operation_set_flags");
+        setPart = (cq_set_u64_fn)dlsym(mgr, "container_query_operation_set_part");
+        single = (cq_result_fn)dlsym(mgr, "container_query_get_single_result");
+        freeQuery = (cq_free_fn)dlsym(mgr, "container_query_free");
+        copyToken = (cq_token_fn)dlsym(mgr, "container_copy_sandbox_token");
+        consume = (ext_consume_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_consume");
+    }
+    if (!create || !setClass || !setGroups || !setFlags || !setPart || !single || !freeQuery || !copyToken || !consume) return -2;
+
+    void *query = create();
+    if (!query) return -3;
+    char *token = NULL;
+    @try {
+        setClass(query, 7);
+        xpc_object_t ident = xpc_string_create(group.UTF8String);
+        setGroups(query, ident);
+        setPart(query, 3);
+        setFlags(query, altFlags ? 0x0000000800000000ULL : 0x0000008000000000ULL);
+        void *result = single(query);
+        token = result ? copyToken(result) : NULL;
+        int64_t handle = token ? consume(token) : (result ? -6 : -5);
+        return token && handle < 0 ? -7 : handle;
+    } @finally {
+        if (token) free(token);
+        freeQuery(query);
+    }
+}
+
+static int64_t cl_query(NSString *target, BOOL altFlags)
+{
+    NSString *group = cl_app_group();
+    if (!group) return -1;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *root = [files containerURLForSecurityApplicationGroupIdentifier:group];
+    if (!root) return -1;
+    NSString *libraryPath = [root.path stringByAppendingPathComponent:@"Library"];
+    if (![files createDirectoryAtPath:libraryPath withIntermediateDirectories:YES attributes:nil error:nil]) return -4;
+    int library = CLOpenDirectoryNoLinks(libraryPath);
+    if (library < 0) return -4;
+    int lock = CLOpenRegularAt(library, ".wq-caches-lock", O_RDWR | O_CREAT, 0600);
+    if (lock < 0) {
+        close(library);
+        return -10;
+    }
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        close(lock);
+        close(library);
+        return -4;
+    }
+    int64_t handle = -4;
+    @try {
+        if (CLSwapBegin(library, target)) handle = cl_query_token(group, altFlags);
+        else handle = -10;
+    } @catch (NSException *exception) {
+        cl_log(@"token query exception: %@", exception.reason);
+        handle = -9;
+    } @finally {
+        if (!CLSwapRecover(library)) {
+            cl_log(@"token cache recovery failed: %@; preserved contents retained", libraryPath);
+            if (handle >= 0) cl_release_handle(handle);
+            if (handle != -10) handle = -8;
+        }
+        close(lock);
+        close(library);
+    }
+    return handle;
+}
+
+static BOOL cl_reset_access_cache(void)
+{
+    NSString *group = cl_app_group();
+    if (!group) return NO;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *root = [files containerURLForSecurityApplicationGroupIdentifier:group];
+    if (!root) return NO;
+    NSString *libraryPath = [root.path stringByAppendingPathComponent:@"Library"];
+    if (![files createDirectoryAtPath:libraryPath withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
+    int library = CLOpenDirectoryNoLinks(libraryPath);
+    if (library < 0) return NO;
+    NSMutableArray<NSString *> *done = [NSMutableArray new];
+    int lock = CLCacheLockOpenForRepair(library, done);
+    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        if (lock >= 0) close(lock);
+        close(library);
+        return NO;
+    }
+    BOOL ok = CLCacheSwapReset(library, done);
+    close(lock);
+    close(library);
+    return ok;
+}
+
+static BOOL cl_grant_opens(NSString *path)
+{
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) { close(fd); return YES; }
+    return errno != EPERM;
+}
+
+static int64_t cl_wq_grant(NSString *key)
+{
+    if (!cl_wq_supported()) return -2;
+    struct stat st;
+    if (lstat(key.fileSystemRepresentation, &st) != 0) return -4;
+    static int preferAlt = -1;
+    BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !cl_system_areas_reachable();
+    int64_t handle = cl_query(key, altFirst);
+    if (handle == -10) {
+        static CFAbsoluteTime lastRepair;
+        if (CFAbsoluteTimeGetCurrent() - lastRepair > 60) {
+            lastRepair = CFAbsoluteTimeGetCurrent();
+            if (cl_reset_access_cache()) handle = cl_query(key, altFirst);
+        }
+    }
+    BOOL usedAlt = altFirst;
+    if (handle >= 0 && !cl_grant_opens(key)) {
+        cl_release_handle(handle);
+        handle = -8;
+    }
+    if (handle < 0 && handle != -1 && handle != -2) {
+        int64_t alt = cl_query(key, !altFirst);
+        if (alt >= 0 && !cl_grant_opens(key)) {
+            cl_release_handle(alt);
+            alt = -8;
+        }
+        if (alt >= 0) {
+            handle = alt;
+            usedAlt = !altFirst;
+        }
+    }
+    if (handle >= 0 && preferAlt != (int)usedAlt) preferAlt = usedAlt ? 1 : 0;
+    return handle;
+}
 
 static NSMutableDictionary<NSString *, NSNumber *> *gCLGrants;
 static NSMutableArray<NSString *> *gCLGrantOrder;   // oldest first
@@ -184,8 +348,14 @@ BOOL cl_grant(NSString *path)
     }
     NSString *hdErr = nil;
     int64_t handle = cl_hotd0g_grant_path(key, &hdErr);
-    if (handle < 0 && hdErr.length) {
-        cl_log(@"hotd0g grant failed for %@: %@", key, hdErr);
+    if (handle >= 0) {
+        gCLActiveBackend = @"hotd0g";
+    } else {
+        if (hdErr.length) {
+            cl_log(@"hotd0g grant failed for %@, falling back to worse_query: %@", key, hdErr);
+        }
+        handle = cl_wq_grant(key);
+        if (handle >= 0) gCLActiveBackend = @"worse_query";
     }
     if (handle >= 0) {  // failures are retried next time
         gCLGrants[key] = @(handle);
