@@ -1,6 +1,6 @@
 //
 //  CLGrant.h
-//  Cleaner v2 — worse_query sandbox grants (App Group + container token).
+//  Cleaner 1.0 — hotd0g sandbox grants & container helpers.
 //
 
 #import <Foundation/Foundation.h>
@@ -42,10 +42,6 @@ BOOL cl_system_areas_reachable(void);
 // it cannot be read.
 NSString *_Nullable cl_os_build(void);
 
-// YES on iOS 27.3 beta 2 or later, where Apple patched worse_query
-// (WQFiles e3b31d8). A patched device must be told so at launch instead
-// of being misdiagnosed as a signing or App Group problem.
-BOOL cl_worse_query_patched(void);
 BOOL cl_hotd0g_active(void);
 NSString *cl_active_sandbox_backend(void);
 
