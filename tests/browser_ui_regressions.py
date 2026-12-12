@@ -199,7 +199,7 @@ forbid(tabbar, "titleEdgeInsets", "deprecated button edge insets")
 # --- Settings: honeycomb contributors + log without share. ---
 honeycomb = read(APP / "CLHoneycombContributorsViewController.m")
 require(settings, "CLHoneycombContributorsViewController", "settings pushes honeycomb contributors")
-for name in ("Kairo", "hotd0g", "KAMUI", "WQFiles", "KernelSU", "GestaltX", "3105"):
+for name in ("Kairo", "KAMUI", "WQFiles", "KernelSU", "GestaltX", "3105"):
     require(honeycomb, name, f"honeycomb attribution {name}")
 forbid(log_view, "UIActivityViewController", "log share button")
 
@@ -737,7 +737,7 @@ forbid(home, '@"<App Group> [沙盒模式]"', "old mode line that broke mid-word
 # v2.7: the version label is dynamic (reads the bundle), and the two
 # fallbacks use 0.2.10 — no hardcoded 0.2.9 anywhere in Home.
 require(home, 'stringWithFormat:@"版本：%@"', "version label is dynamic, not hardcoded")
-require(home, '@"1.0"', "home fallback version tracks the release")
+require(home, '@"2.0"', "home fallback version tracks the release")
 forbid(home, "0.2.9", "no hardcoded 0.2.9 in home")
 
 # --- Animations (v2.3, redone): scan batches insert with a fade, the
@@ -801,8 +801,7 @@ forbid(build, "-Os -dead_strip", "dead-strip removed from the link")
 runner = read(ROOT / "tests" / "run_all_tests.sh")
 for source in ("App/CLRulePickerViewController.m", "App/CLShortcutsGuideViewController.m"):
     require(runner, source, f"strict-check source {source}")
-require(info, "<string>1.0</string>", "version 1.0")
-require(build, "CLHotd0gAdapter.m", "hotd0g adapter in build.sh")
+require(info, "<string>2.0</string>", "version 2.0")
 require(build, "CLHoneycombContributorsViewController.m", "honeycomb contributors in build.sh")
 forbid(info, "<string>0.2.9</string>", "old version 0.2.9")
 forbid(info, "CFBundleIcons~ipad", "iPad icon set")
@@ -827,11 +826,11 @@ safety = read(CORE / "CLSafety.h")
 grant = read(CORE / "CLGrant.m")
 appsupport = read(CORE / "CLAppSupport.h")
 appm = read(CORE / "CLApp.m")
-require(grant, "cl_hotd0g_active", "grant layer exposes hotd0g active check")
+require(grant, "cl_worse_query_patched", "grant layer exposes worse_query patch check")
 require(grant, "cl_os_build", "build string comes from kern.osversion")
-require(home, "cl_hotd0g_is_available", "home probes hotd0g backend")
+require(home, "cl_worse_query_patched", "home checks worse_query patch status")
 require(home, "openSettings", "home exposes top-right settings entry")
-forbid(home, "cl_worse_query_patched", "worse_query patch branch removed in Cleaner 1.0")
+forbid(all_sources, "hotd0g", "hotd0g completely removed in Cleaner 2.0")
 require(tabbar, "CLFileManagerViewController", "4-tab layout includes File Manager")
 require(build, "CLWhitelist.m", "whitelist compiled in build.sh")
 require(build, "CLFileOperations.m", "file operations compiled in build.sh")
