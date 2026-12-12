@@ -181,7 +181,7 @@ xcrun --sdk iphoneos clang -fobjc-arc -fmodules -fmodules-cache-path="$OUT/Modul
     App/CLUI.m App/CLCleanerViewController.m App/CLFileManagerViewController.m App/CLFileEditorViewController.m App/CLAppsViewController.m App/CLCustomCleanViewController.m \
     App/CLAppActions.m App/CLAppDirectoryViewController.m \
     App/CLHomeViewController.m App/CLSettingsViewController.m App/CLHoneycombContributorsViewController.m App/CLLogViewController.m \
-    App/CLRulePickerViewController.m App/CLShortcutsGuideViewController.m \
+    App/CLRulePickerViewController.m App/CLRuleEditorViewController.m App/CLShortcutsGuideViewController.m \
     App/CLTabBarController.m App/main.m "$OUT/CleanerIntents.o" -o "$APP/Cleaner"
 # App Intent check — BEFORE strip (v2.5). The mangled-symbol check MUST
 # run here, on the just-linked binary, not in validate_app: `strip -x`
