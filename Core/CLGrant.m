@@ -103,69 +103,13 @@ NSString *cl_app_group(void)
     return group;
 }
 
-#pragma mark - worse_query
-
-typedef void *(*cq_create_fn)(void);
-typedef void (*cq_set_u64_fn)(void *, uint64_t);
-typedef void (*cq_set_ids_fn)(void *, xpc_object_t);
-typedef void *(*cq_result_fn)(void *);
-typedef void (*cq_free_fn)(void *);
-typedef char *(*cq_token_fn)(void *);
-typedef int64_t (*ext_consume_fn)(const char *);
-// The callback returns true to continue; a void block leaves that value undefined.
-typedef void (*cq_iterate_fn)(void *, bool (^)(void *));
-typedef const char *(*co_get_path_fn)(void *);
-typedef const char *(*co_get_id_fn)(void *);
+#pragma mark - hotd0g sandbox grant
 
 static void cl_release_handle(int64_t handle);
 
-static int64_t cl_query_token(NSString *group, BOOL altFlags)
-{
-    static void *mgr;
-    static cq_create_fn create;
-    static cq_set_u64_fn setClass, setFlags, setPart;
-    static cq_set_ids_fn setGroups;
-    static cq_result_fn single;
-    static cq_free_fn freeQuery;
-    static cq_token_fn copyToken;
-    static ext_consume_fn consume;
-    if (!mgr) {
-        mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
-        if (!mgr) return -2;
-        create = (cq_create_fn)dlsym(mgr, "container_query_create");
-        setClass = (cq_set_u64_fn)dlsym(mgr, "container_query_set_class");
-        setGroups = (cq_set_ids_fn)dlsym(mgr, "container_query_set_group_identifiers");
-        setFlags = (cq_set_u64_fn)dlsym(mgr, "container_query_operation_set_flags");
-        setPart = (cq_set_u64_fn)dlsym(mgr, "container_query_operation_set_part");
-        single = (cq_result_fn)dlsym(mgr, "container_query_get_single_result");
-        freeQuery = (cq_free_fn)dlsym(mgr, "container_query_free");
-        copyToken = (cq_token_fn)dlsym(mgr, "container_copy_sandbox_token");
-        consume = (ext_consume_fn)dlsym(RTLD_DEFAULT, "sandbox_extension_consume");
-    }
-    if (!create || !setClass || !setGroups || !setFlags || !setPart || !single || !freeQuery || !copyToken || !consume) return -2;
-
-    void *query = create();
-    if (!query) return -3;
-    char *token = NULL;
-    @try {
-        setClass(query, 7);  // app group container
-        xpc_object_t ident = xpc_string_create(group.UTF8String);
-        setGroups(query, ident);
-        setPart(query, 3);   // Library/Caches
-        setFlags(query, altFlags ? 0x0000000800000000ULL : 0x0000008000000000ULL);
-        void *result = single(query);
-        token = result ? copyToken(result) : NULL;
-        int64_t handle = token ? consume(token) : (result ? -6 : -5);
-        return token && handle < 0 ? -7 : handle;
-    } @finally {
-        if (token) free(token);
-        freeQuery(query);
-    }
-}
-
 BOOL cl_system_areas_reachable(void)
 {
-    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 || cl_hotd0g_is_available();
+    return cl_hotd0g_is_available();
 }
 
 BOOL cl_hotd0g_active(void)
@@ -175,12 +119,7 @@ BOOL cl_hotd0g_active(void)
 
 NSString *cl_active_sandbox_backend(void)
 {
-    BOOL wq = !cl_worse_query_patched() && cl_app_group() != nil;
-    BOOL hd = cl_hotd0g_is_available();
-    if (wq && hd) return @"worse_query + hotd0g";
-    if (wq) return @"worse_query";
-    if (hd) return @"hotd0g";
-    return @"受限";
+    return cl_hotd0g_is_available() ? @"hotd0g" : @"受限";
 }
 
 NSString *cl_os_build(void)
@@ -190,97 +129,12 @@ NSString *cl_os_build(void)
     return sysctlbyname("kern.osversion", build, &len, NULL, 0) == 0 ? @(build) : nil;
 }
 
-BOOL cl_worse_query_patched(void)
-{
-    NSString *build = cl_os_build();
-    return build ? CLWorseQueryPatchedBuild(build) : NO;
-}
-
-static int64_t cl_query(NSString *target, BOOL altFlags)
-{
-    NSString *group = cl_app_group();
-    if (!group) return -1;
-    NSFileManager *files = NSFileManager.defaultManager;
-    NSURL *root = [files containerURLForSecurityApplicationGroupIdentifier:group];
-    if (!root) return -1;
-    NSString *libraryPath = [root.path stringByAppendingPathComponent:@"Library"];
-    if (![files createDirectoryAtPath:libraryPath withIntermediateDirectories:YES attributes:nil error:nil]) return -4;
-    int library = CLOpenDirectoryNoLinks(libraryPath);
-    if (library < 0) return -4;
-    int lock = CLOpenRegularAt(library, ".wq-caches-lock", O_RDWR | O_CREAT, 0600);
-    if (lock < 0) {
-        // The lock file itself cannot be opened — e.g. another app
-        // sharing the App Group left a link where it belongs. That is a
-        // broken access cache (repair candidate, -10), not contention.
-        close(library);
-        return -10;
-    }
-    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
-        // Another process holds the lock: a concurrent query, not a
-        // broken cache. Do not repair under it.
-        close(lock);
-        close(library);
-        return -4;
-    }
-    int64_t handle = -4;
-    @try {
-        // Keep the exact Caches swap point required by worse_query, but preserve
-        // its original inode and nested contents. Next acquisition recovers an
-        // interrupted swap from the durable marker, before doing another query.
-        // A swap that cannot start (-10) means the access cache is broken:
-        // cl_grant repairs it and asks again (WQFiles b6f588f).
-        if (CLSwapBegin(library, target)) handle = cl_query_token(group, altFlags);
-        else handle = -10;
-    } @catch (NSException *exception) {
-        cl_log(@"token query exception: %@", exception.reason);
-        handle = -9;
-    } @finally {
-        if (!CLSwapRecover(library)) {
-            cl_log(@"token cache recovery failed: %@; preserved contents retained", libraryPath);
-            if (handle >= 0) cl_release_handle(handle);
-            // Keep -10: a swap that could not start is a repair signal
-            // for cl_grant, even when recovery failed too.
-            if (handle != -10) handle = -8;
-        }
-        close(lock);
-        close(library);
-    }
-    return handle;
-}
-
-// Repairs the access cache the way a manual reset would (nothing is
-// deleted; anything in the way is renamed aside). Called by cl_grant
-// when a query cannot start, at most once a minute.
-static BOOL cl_reset_access_cache(void)
-{
-    NSString *group = cl_app_group();
-    if (!group) return NO;
-    NSFileManager *files = NSFileManager.defaultManager;
-    NSURL *root = [files containerURLForSecurityApplicationGroupIdentifier:group];
-    if (!root) return NO;
-    NSString *libraryPath = [root.path stringByAppendingPathComponent:@"Library"];
-    if (![files createDirectoryAtPath:libraryPath withIntermediateDirectories:YES attributes:nil error:nil]) return NO;
-    int library = CLOpenDirectoryNoLinks(libraryPath);
-    if (library < 0) return NO;
-    NSMutableArray<NSString *> *done = [NSMutableArray new];
-    // Unlike token requests, repair moves a non-regular lock aside first.
-    int lock = CLCacheLockOpenForRepair(library, done);
-    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) {
-        int err = errno;
-        if (lock >= 0) close(lock);
-        close(library);
-        cl_log(@"access cache reset in %@: lock unavailable (%@)%@", libraryPath, cl_errno(err),
-               done.count ? [@"; " stringByAppendingString:[done componentsJoinedByString:@", "]] : @"");
-        return NO;
-    }
-    BOOL ok = CLCacheSwapReset(library, done);
-    int err = errno;
-    close(lock);
-    close(library);
-    cl_log(@"access cache reset in %@: %@%@", libraryPath, done.count ? [done componentsJoinedByString:@", "] : @"nothing to repair",
-           ok ? @"" : [@"; FAILED: " stringByAppendingString:cl_errno(err)]);
-    return ok;
-}
+typedef void *(*cq_create_fn)(void);
+typedef void (*cq_set_u64_fn)(void *, uint64_t);
+typedef void (*cq_free_fn)(void *);
+typedef void (*cq_iterate_fn)(void *, bool (^)(void *));
+typedef const char *(*co_get_path_fn)(void *);
+typedef const char *(*co_get_id_fn)(void *);
 
 static NSMutableDictionary<NSString *, NSNumber *> *gCLGrants;
 static NSMutableArray<NSString *> *gCLGrantOrder;   // oldest first
@@ -303,16 +157,6 @@ NSString *cl_norm(NSString *path)
     NSString *p = path.stringByStandardizingPath;
     if ([p hasPrefix:@"/var/"]) p = [@"/private" stringByAppendingString:p];
     return p;
-}
-
-// Whether the target can now be opened. Only a sandbox denial (EPERM) counts
-// as "the token didn't help": EACCES is ordinary file permissions (root-owned
-// system containers), which a token never changes.
-static BOOL cl_grant_opens(NSString *path)
-{
-    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd >= 0) { close(fd); return YES; }
-    return errno != EPERM;
 }
 
 BOOL cl_grant(NSString *path)
@@ -338,57 +182,10 @@ BOOL cl_grant(NSString *path)
         [gCLGrants removeObjectForKey:oldest];
         [gCLGrantOrder removeObjectAtIndex:0];
     }
-    struct stat st;
-    BOOL haveStat = (lstat(key.fileSystemRepresentation, &st) == 0);
-    int64_t handle = -1;
-    if (haveStat && !cl_worse_query_patched() && cl_app_group() != nil) {
-        static int preferAlt = -1;
-        BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27);
-        handle = cl_query(key, altFirst);
-        if (handle == -10) {
-            static CFAbsoluteTime lastRepair;
-            if (CFAbsoluteTimeGetCurrent() - lastRepair > 60) {
-                lastRepair = CFAbsoluteTimeGetCurrent();
-                BOOL repaired = cl_reset_access_cache();
-                cl_log(@"grant: access cache repaired automatically%@",
-                       repaired ? @"" : @" — FAILED, see the access cache reset line above");
-                if (repaired) handle = cl_query(key, altFirst);
-            }
-        }
-        BOOL usedAlt = altFirst;
-        if (handle >= 0 && !cl_grant_opens(key)) {
-            static BOOL logged;
-            if (!logged) {
-                logged = YES;
-                cl_log(@"grant: the token for %@ doesn't open it (%@ query flags); trying the other flags", key,
-                       altFirst ? @"alternative" : @"standard");
-            }
-            cl_release_handle(handle);
-            handle = -8;
-        }
-        if (handle < 0 && handle != -1 && handle != -2) {
-            int64_t alt = cl_query(key, !altFirst);
-            if (alt >= 0 && !cl_grant_opens(key)) {
-                cl_release_handle(alt);
-                alt = -8;
-            }
-            if (alt >= 0) {
-                handle = alt;
-                usedAlt = !altFirst;
-            }
-        }
-        if (handle >= 0 && preferAlt != (int)usedAlt) {
-            if (preferAlt >= 0 || usedAlt != !(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27))
-                cl_log(@"grant: the %@ query flags work on this device", usedAlt ? @"alternative" : @"standard");
-            preferAlt = usedAlt;
-        }
-    }
-    if (handle < 0) {
-        NSString *hdErr = nil;
-        int64_t hdHandle = cl_hotd0g_grant_path(key, &hdErr);
-        if (hdHandle >= 0) {
-            handle = hdHandle;
-        }
+    NSString *hdErr = nil;
+    int64_t handle = cl_hotd0g_grant_path(key, &hdErr);
+    if (handle < 0 && hdErr.length) {
+        cl_log(@"hotd0g grant failed for %@: %@", key, hdErr);
     }
     if (handle >= 0) {  // failures are retried next time
         gCLGrants[key] = @(handle);
