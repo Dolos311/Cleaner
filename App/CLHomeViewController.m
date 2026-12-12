@@ -473,12 +473,16 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
             // Probe in flight; ignore the tap until the state is known.
             break;
         case CLHomeStateUnauthorized:
+        case CLHomeStatePatched:
         case CLHomeStateUnsupported: {
             NSString *title = self.state == CLHomeStateUnauthorized
-                ? @"未获得 App Group 权限" : @"当前系统不受支持";
+                ? @"未获得 App Group 权限"
+                : (self.state == CLHomeStatePatched ? @"系统已修补漏洞" : @"当前系统不受支持");
             NSString *message = self.state == CLHomeStateUnauthorized
                 ? @"Cleaner 需要 App Group 授权才能访问其它应用的容器。仍可前往清理页查看，但扫描可能受限。"
-                : @"当前系统版本不在支持范围内（iOS 26.0–26.7.2 / 27.0–27.3 beta 1）。仍可前往清理页查看，但扫描可能受限。";
+                : (self.state == CLHomeStatePatched
+                    ? @"当前系统构建已修补 worse_query（iOS 27.3 beta 2 起）。仍可前往清理页查看，但扫描可能受限。"
+                    : @"当前系统版本不在支持范围内（iOS 26.0–26.7.2 / 27.0–27.3 beta 1）。仍可前往清理页查看，但扫描可能受限。");
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
                                                                     preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
