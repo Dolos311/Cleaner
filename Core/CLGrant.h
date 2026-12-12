@@ -1,6 +1,6 @@
 //
 //  CLGrant.h
-//  Cleaner 1.0 — hotd0g sandbox grants & container helpers.
+//  Cleaner 2.0 — worse_query sandbox grants & container helpers.
 //
 
 #import <Foundation/Foundation.h>
@@ -42,8 +42,7 @@ BOOL cl_system_areas_reachable(void);
 // it cannot be read.
 NSString *_Nullable cl_os_build(void);
 
-BOOL cl_hotd0g_active(void);
-NSString *cl_active_sandbox_backend(void);
+BOOL cl_worse_query_patched(void);
 
 // lstat with access retry. Returns NO if the item does not exist.
 BOOL cl_stat(NSString *path, struct stat *st);
