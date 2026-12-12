@@ -879,6 +879,13 @@ require(home, "openLogs", "home opens logs from combined bar button")
 for rel in ("CLFileManagerViewController.m", "CLAppDirectoryViewController.m", "CLRulePickerViewController.m"):
     require(read(APP / rel), "UINavigationItemBackButtonDisplayModeMinimal", f"minimal back button in {rel}")
 require(read(APP / "CLFileManagerViewController.m"), "viewWillDisappear:", "toolbar cleanup on leave")
+files_vc = read(APP / "CLFileManagerViewController.m")
+require(files_vc, "self.navigationItem.title =", "file manager updates navigationItem.title only")
+forbid(files_vc, "self.title =", "file manager must not overwrite tabBarItem.title via self.title")
+require(files_vc, "_needsDefaultRootSelection", "file manager selects populated default root")
+require(intents, "QOS_CLASS_USER_INITIATED" if False else "qos: .userInitiated", "intent runs at userInitiated QoS")
+require(background, "dispatch_apply(4,", "background clean purges in parallel")
+require(background, "dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER", "background clean enforces budget timer")
 
 # --- No emoji anywhere in the app sources (long-term rule). ---
 emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
