@@ -451,21 +451,36 @@ static BOOL hd_fp_carrier(NSData **outBM, NSString **outBlob)
     }
     attempted = YES;
 
-    NSURL *docsURL = [NSURL fileURLWithPath:@"/private/var/mobile/Library/Mobile Documents"];
-    NSData *docsBM = [docsURL bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
+    NSString *docsPath = @"/private/var/mobile/Library/Mobile Documents";
+    NSURL *docsURL = [NSURL fileURLWithPath:docsPath];
+    NSError *docsErr = nil;
+    NSData *docsBM = [docsURL bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&docsErr];
+    int64_t docsHandle = -1;
     if (docsBM.length) {
-        int64_t h = hd_resolve_and_consume(docsBM, NULL, NULL);
-        if (h >= 0) (void)sandbox_extension_release(h);
+        NSString *resolveErr = nil;
+        docsHandle = hd_resolve_and_consume(docsBM, NULL, &resolveErr);
+        if (docsHandle < 0) {
+            cl_log(@"hotd0g: Mobile Documents resolve failed: %@", resolveErr ?: @"unknown");
+        }
+    } else {
+        cl_log(@"hotd0g: Mobile Documents bookmark failed: %@", docsErr.localizedDescription ?: @"unstatable");
     }
 
-    NSURL *icloudURL = [NSURL fileURLWithPath:@"/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs"];
-    NSData *carrier = [icloudURL bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
+    NSString *icloudPath = @"/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs";
+    NSURL *icloudURL = [NSURL fileURLWithPath:icloudPath];
+    NSError *icloudErr = nil;
+    NSData *carrier = [icloudURL bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&icloudErr];
+    if (!carrier.length) {
+        cl_log(@"hotd0g: CloudDocs carrier bookmark failed: %@", icloudErr.localizedDescription ?: @"missing");
+    }
     NSData *rec = carrier.length ? hd_bm_record_for(carrier, 0x2070) : nil;
     NSString *fpid = rec.length ? [[NSString alloc] initWithData:rec encoding:NSUTF8StringEncoding] : nil;
     NSArray *parts = [fpid componentsSeparatedByString:@"/"];
     if (parts.count >= 4) {
         bm = carrier;
         blob = parts[1];
+    } else if (docsHandle >= 0) {
+        (void)sandbox_extension_release(docsHandle);
     }
     BOOL ok = (bm != nil && blob != nil);
     if (ok) {
