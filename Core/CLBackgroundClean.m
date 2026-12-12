@@ -23,6 +23,7 @@
 #import "CLCustomClean.h"
 #import "CLGrant.h"
 #import "CLScan.h"
+#import "CLWhitelist.h"
 
 // --- Intent-run diagnostics (v2.6). ---
 // The last intent run, in the App Group (shared with the guide page).
@@ -116,8 +117,16 @@ NSDictionary *CLBackgroundCleanRun(NSTimeInterval budgetSeconds)
     NSUInteger failed = 0;
     NSUInteger appsRemaining = 0;
     BOOL timedOut = NO;
+    CLWhitelist *whitelist = [CLWhitelist shared];
+    NSUInteger protectedSkipped = 0;
     for (CLCacheItem *item in items) {
         if (item.crashLogs || !item.containerPath.length) continue;
+        BOOL whitelisted = [whitelist isWhitelisted:item.bundleID];
+        if (whitelisted) {
+            appsSkipped++;
+            cl_log(@"background clean: skipping whitelisted app %@", item.name);
+            continue;
+        }
         if (elapsed() >= budgetSeconds) { timedOut = YES; appsRemaining++; continue; }
         NSString *reason = nil;
         if (item.limited || !CLCacheValidateItem(item, &reason)) {
@@ -138,7 +147,7 @@ NSDictionary *CLBackgroundCleanRun(NSTimeInterval budgetSeconds)
             if (cancellation.isCancelled) break;
             NSString *r = nil;
             if (!CLCacheValidateItem(item, &r)) { itemOk = NO; break; }
-            if (!cl_purge_contents_cancellable(record.path, &freed, cancellation)) {
+            if (!cl_purge_safe_target(record.path, item.containerPath, whitelisted, &freed, &protectedSkipped, cancellation)) {
                 if (cancellation.isCancelled) break;
                 itemOk = NO;
             }
@@ -176,6 +185,7 @@ NSDictionary *CLBackgroundCleanRun(NSTimeInterval budgetSeconds)
               @"failed": @(failed), @"customFailed": @(customFailed),
               @"appsCleaned": @(appsCleaned), @"appsSkipped": @(appsSkipped),
               @"appsRemaining": @(appsRemaining), @"appsTotal": @(totalApps),
+              @"protectedSkipped": @(protectedSkipped),
               @"partial": @(partial), @"timedOut": @(timedOut),
               @"customSkipped": @(customSkipped), @"scanLimited": @(scanLimited),
               @"duration": @(elapsed()) };
