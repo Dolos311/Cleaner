@@ -152,7 +152,7 @@ static CLHoneycombItem *CLMakeContributor(NSString *name, NSString *handle, NSSt
     NSArray<CLHoneycombItem *> *items = @[
         CLMakeContributor(@"Cleaner", @"GPL-3.0", @"核心重构与集成", @"trash.fill", UIColor.systemBlueColor, 0, 0),
         CLMakeContributor(@"lostfnm", @"@lostfnm", @"hotd0g 沙盒适配", @"flame.fill", UIColor.systemOrangeColor, 1, 0),
-        CLMakeContributor(@"Taj C", @"@forcequit", @"worse_query 沙盒", @"lock.open.fill", UIColor.systemGreenColor, 1, -1),
+        CLMakeContributor(@"Kairo", @"Liquid Glass", @"蜂窝表盘交互", @"hexagon.fill", UIColor.systemGreenColor, 1, -1),
         CLMakeContributor(@"KAMUI", @"@murk-sus", @"fsgetpath 容器枚举", @"square.stack.3d.up.fill", UIColor.systemIndigoColor, 0, -1),
         CLMakeContributor(@"kolbicz", @"WQFiles", @"缓存清理架构", @"sparkles", UIColor.systemTealColor, -1, 0),
         CLMakeContributor(@"tiann", @"KernelSU", @"首页 Miuix 布局", @"house.fill", UIColor.systemMintColor, -1, 1),
