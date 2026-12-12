@@ -175,10 +175,10 @@ xcrun --sdk iphoneos clang -fobjc-arc -fmodules -fmodules-cache-path="$OUT/Modul
     -miphoneos-version-min="$MINIMUM_IOS_VERSION" \
     -isysroot "$SDK" -I Core -I App -I "$OUT" -Wall -Wextra -Werror -Os \
     -framework UIKit -framework Foundation -framework Security -framework UniformTypeIdentifiers \
-    -framework AppIntents \
-    Core/CLHotd0gAdapter.m Core/CLGrant.m Core/CLScan.m Core/CLCache.m Core/CLApp.m Core/CLLaunchServices.m Core/CLCustomClean.m \
+    -framework AppIntents -lz \
+    Core/CLHotd0gAdapter.m Core/CLGrant.m Core/CLScan.m Core/CLCache.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLApp.m Core/CLLaunchServices.m Core/CLCustomClean.m \
     Core/CLBackgroundClean.m \
-    App/CLUI.m App/CLCleanerViewController.m App/CLAppsViewController.m App/CLCustomCleanViewController.m \
+    App/CLUI.m App/CLCleanerViewController.m App/CLFileManagerViewController.m App/CLFileEditorViewController.m App/CLAppsViewController.m App/CLCustomCleanViewController.m \
     App/CLAppActions.m App/CLAppDirectoryViewController.m \
     App/CLHomeViewController.m App/CLSettingsViewController.m App/CLHoneycombContributorsViewController.m App/CLLogViewController.m \
     App/CLRulePickerViewController.m App/CLShortcutsGuideViewController.m \
