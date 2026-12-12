@@ -109,57 +109,109 @@ NSDictionary *CLBackgroundCleanRun(NSTimeInterval budgetSeconds)
                   @"duration": @(elapsed()), @"error": @"扫描被取消或失败，未清理任何应用。" };
     }
 
-    // --- Purge every app's Caches + tmp, within the budget.
+    // --- Purge every app's Caches + tmp (and Crash Logs) in parallel, within the budget.
     CLScanCancellation *cancellation = [CLScanCancellation new];
-    unsigned long long freed = 0;
-    NSUInteger appsCleaned = 0;
-    NSUInteger appsSkipped = 0;
-    NSUInteger failed = 0;
-    NSUInteger appsRemaining = 0;
-    BOOL timedOut = NO;
+    __block BOOL timedOut = NO;
+    NSTimeInterval remainingBudget = MAX(1.0, budgetSeconds - elapsed());
+    dispatch_source_t budgetTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                           dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    dispatch_source_set_timer(budgetTimer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remainingBudget * NSEC_PER_SEC)),
+                              DISPATCH_TIME_FOREVER,
+                              (uint64_t)(0.1 * NSEC_PER_SEC));
+    dispatch_source_set_event_handler(budgetTimer, ^{
+        timedOut = YES;
+        [cancellation cancel];
+    });
+    dispatch_resume(budgetTimer);
+
+    __block unsigned long long freed = 0;
+    __block NSUInteger appsCleaned = 0;
+    __block NSUInteger appsSkipped = 0;
+    __block NSUInteger failed = 0;
+    __block NSUInteger appsRemaining = 0;
+    __block NSUInteger protectedSkipped = 0;
+    __block NSUInteger nextIndex = 0;
+    NSLock *stateLock = [NSLock new];
     CLWhitelist *whitelist = [CLWhitelist shared];
-    NSUInteger protectedSkipped = 0;
-    for (CLCacheItem *item in items) {
-        if (item.crashLogs || !item.containerPath.length) continue;
-        BOOL whitelisted = [whitelist isWhitelisted:item.bundleID];
-        if (whitelisted) {
-            appsSkipped++;
-            cl_log(@"background clean: skipping whitelisted app %@", item.name);
-            continue;
-        }
-        if (elapsed() >= budgetSeconds) { timedOut = YES; appsRemaining++; continue; }
-        NSString *reason = nil;
-        if (item.limited || !CLCacheValidateItem(item, &reason)) {
-            // Validation failure is a skip, not a failure: nothing was
-            // deleted, and the app is simply left for the next run.
-            appsSkipped++;
-            cl_log(@"background clean: skipping %@ (%@)", item.name, reason ?: @"受限");
-            continue;
-        }
-        BOOL itemOk = YES;
-        unsigned long long beforeItem = freed;
-        for (CLCacheTargetRecord *record in item.targetRecords) {
-            if (elapsed() >= budgetSeconds) {
-                [cancellation cancel];
+    NSUInteger itemCount = items.count;
+
+    dispatch_apply(4, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t __unused worker) {
+        while (YES) {
+            [stateLock lock];
+            if (nextIndex >= itemCount) {
+                [stateLock unlock];
+                return;
+            }
+            CLCacheItem *item = items[nextIndex++];
+            [stateLock unlock];
+
+            if (!item.crashLogs && !item.containerPath.length) continue;
+
+            BOOL whitelisted = !item.crashLogs && [whitelist isWhitelisted:item.bundleID];
+            if (whitelisted) {
+                [stateLock lock];
+                appsSkipped++;
+                [stateLock unlock];
+                cl_log(@"background clean: skipping whitelisted app %@", item.name);
+                continue;
+            }
+            if (cancellation.isCancelled || elapsed() >= budgetSeconds) {
                 timedOut = YES;
-                break;
+                [cancellation cancel];
+                [stateLock lock];
+                appsRemaining++;
+                [stateLock unlock];
+                continue;
             }
-            if (cancellation.isCancelled) break;
-            NSString *r = nil;
-            if (!CLCacheValidateItem(item, &r)) { itemOk = NO; break; }
-            if (!cl_purge_safe_target(record.path, item.containerPath, whitelisted, &freed, &protectedSkipped, cancellation)) {
-                if (cancellation.isCancelled) break;
-                itemOk = NO;
+            NSString *reason = nil;
+            if (item.limited || (!item.crashLogs && !CLCacheValidateItem(item, &reason))) {
+                [stateLock lock];
+                appsSkipped++;
+                [stateLock unlock];
+                cl_log(@"background clean: skipping %@ (%@)", item.name, reason ?: @"受限");
+                continue;
             }
+
+            BOOL itemOk = YES;
+            unsigned long long itemFreed = 0;
+            NSUInteger itemProtected = 0;
+            for (CLCacheTargetRecord *record in item.targetRecords) {
+                if (cancellation.isCancelled || elapsed() >= budgetSeconds) {
+                    timedOut = YES;
+                    [cancellation cancel];
+                    break;
+                }
+                BOOL purged = item.containerPath.length
+                    ? cl_purge_safe_target(record.path, item.containerPath, whitelisted, &itemFreed, &itemProtected, cancellation)
+                    : cl_purge_contents_cancellable(record.path, &itemFreed, cancellation);
+                if (!purged) {
+                    if (cancellation.isCancelled) break;
+                    itemOk = NO;
+                }
+            }
+            if (cancellation.isCancelled && timedOut) {
+                [stateLock lock];
+                freed += itemFreed;
+                protectedSkipped += itemProtected;
+                appsRemaining++;
+                [stateLock unlock];
+                continue;
+            }
+            [stateLock lock];
+            freed += itemFreed;
+            protectedSkipped += itemProtected;
+            if (!item.crashLogs) {
+                if (itemOk) appsCleaned++;
+                else failed++;
+            } else if (!itemOk) {
+                failed++;
+            }
+            [stateLock unlock];
+            cl_log(@"background clean: %@ freed %llu bytes", item.name, itemFreed);
         }
-        if (cancellation.isCancelled && timedOut) {
-            appsRemaining++;
-            break;
-        }
-        if (itemOk) appsCleaned++;
-        else failed++;
-        cl_log(@"background clean: %@ freed %llu bytes", item.name, freed - beforeItem);
-    }
+    });
+    dispatch_source_cancel(budgetTimer);
 
     // --- Enabled custom rules, only if time remains.
     unsigned long long customFreed = 0;
