@@ -79,8 +79,9 @@ struct CleanCacheIntent: AppIntent {
     static var title: LocalizedStringResource = "清理全部缓存"
     static var description = IntentDescription("在后台清理全部应用的缓存和临时文件，并执行已启用的自定义规则，无需打开 Cleaner。")
     static var openAppWhenRun: Bool = false
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         // Headless means: no scene is connected — the app was not open
         // (and not even alive in the background) when the shortcut ran.
         // A suspended app still has its scene, so this is false then.
@@ -144,7 +145,7 @@ struct CleanerShortcuts: AppShortcutsProvider {
             intent: CleanCacheIntent(),
             phrases: ["用 \(.applicationName) 清理全部缓存", "在 \(.applicationName) 里清理缓存"],
             shortTitle: "清理全部缓存",
-            systemImageName: "trash"
+            systemImageName: "sparkles"
         )
     }
 }
