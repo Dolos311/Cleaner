@@ -250,7 +250,8 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     if (self.probeStarted) return;
     self.probeStarted = YES;
     dispatch_async(cl_io(), ^{
-        BOOL hd = cl_hotd0g_is_available();
+        CLHotd0gProbeStatus hdStatus = cl_hotd0g_probe(NO);
+        BOOL hd = hdStatus.osInRange && hdStatus.frameworksLoaded && hdStatus.xpcConnected && hdStatus.carrierReady;
         BOOL ok = cl_grant([NSHomeDirectory() stringByResolvingSymlinksInPath]);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.hotd0gAvailable = hd;
