@@ -13,6 +13,8 @@
 #import "CLScan.h"
 #import "CLLaunchServices.h"
 #import "CLUI.h"
+#import "CLWhitelist.h"
+#import "CLFileManagerViewController.h"
 
 @implementation CLAppsViewController {
     NSArray<CLAppItem *> *_apps;
@@ -24,6 +26,8 @@
     NSUInteger _scanGeneration;
     BOOL _scanning;
     NSTimeInterval _lastScanFinished;
+    NSInteger _filterIndex; // 0=全部 1=用户 2=系统 3=白名单
+    UISegmentedControl *_filterControl;
 }
 
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
@@ -52,7 +56,40 @@
                                                                 target:self action:@selector(userRefresh)];
     refresh.accessibilityLabel = @"刷新";
     self.navigationItem.rightBarButtonItem = refresh;
+
+    _filterControl = [[UISegmentedControl alloc] initWithItems:@[@"全部", @"用户", @"系统", @"白名单"]];
+    _filterControl.selectedSegmentIndex = 0;
+    [_filterControl addTarget:self action:@selector(filterChanged:) forControlEvents:UIControlEventValueChanged];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 44)];
+    _filterControl.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:_filterControl];
+    [NSLayoutConstraint activateConstraints:@[
+        [_filterControl.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [_filterControl.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [_filterControl.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+    ]];
+    self.tableView.tableHeaderView = header;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(whitelistChanged) name:CLWhitelistDidChangeNotification object:nil];
+
     [self scan];
+}
+
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)whitelistChanged
+{
+    [self rebuildVisibleApps];
+    [self.tableView reloadData];
+}
+
+- (void)filterChanged:(UISegmentedControl *)sender
+{
+    _filterIndex = sender.selectedSegmentIndex;
+    [self rebuildVisibleApps];
+    [self.tableView reloadData];
 }
 
 // Pull to refresh: rescan the containers instead of reusing the shared scan,
@@ -274,11 +311,12 @@ static void CLAppScanWatch(CLScanCancellation *cancellation, NSUInteger lastSeri
 
 - (void)rebuildVisibleApps
 {
-    if (!_query.length) {
-        _visibleApps = _apps;
-        return;
-    }
+    CLWhitelist *wl = [CLWhitelist shared];
     _visibleApps = [_apps filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(CLAppItem *a, NSDictionary *__unused b) {
+        if (self->_filterIndex == 1 && [a.bundleID hasPrefix:@"com.apple."]) return NO;
+        if (self->_filterIndex == 2 && ![a.bundleID hasPrefix:@"com.apple."]) return NO;
+        if (self->_filterIndex == 3 && ![wl isWhitelisted:a.bundleID]) return NO;
+        if (!self->_query.length) return YES;
         return [a.name localizedCaseInsensitiveContainsString:self->_query] ||
                [a.bundleID localizedCaseInsensitiveContainsString:self->_query];
     }]];
@@ -321,7 +359,9 @@ static void CLAppScanWatch(CLScanCancellation *cancellation, NSUInteger lastSeri
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
-    return @"操作前请先关闭对应应用。";
+    (void)tableView;
+    (void)section;
+    return nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -348,7 +388,10 @@ static void CLAppScanWatch(CLScanCancellation *cancellation, NSUInteger lastSeri
     } else if (!app.sizeKnown) {
         c.secondaryText = [NSString stringWithFormat:@"大小未知 · %@%@", app.bundleID, hasBackup ? @" · 已备份" : @""];
     } else {
-        c.secondaryText = [NSString stringWithFormat:@"%@ · %@%@", cl_size_text(app.bytes), app.bundleID, hasBackup ? @" · 已备份" : @""];
+        BOOL trusted = [[CLWhitelist shared] isWhitelisted:app.bundleID];
+        c.secondaryText = [NSString stringWithFormat:@"%@ · %@%@%@", cl_size_text(app.bytes), app.bundleID,
+                           trusted ? @" · 已信任" : @"",
+                           hasBackup ? @" · 已备份" : @""];
     }
     c.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     c.image = cl_app_icon(app.bundleID) ?: [UIImage systemImageNamed:@"app.dashed"];
@@ -394,4 +437,39 @@ static void CLAppScanWatch(CLScanCancellation *cancellation, NSUInteger lastSeri
     };
     [self.navigationController pushViewController:dir animated:YES];
 }
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    (void)tableView;
+    if (_busy || indexPath.row >= (NSInteger)self.visibleApps.count) return nil;
+    CLAppItem *app = self.visibleApps[(NSUInteger)indexPath.row];
+    NSMutableArray<UIContextualAction *> *actions = [NSMutableArray new];
+
+    if (app.bundleID.length) {
+        BOOL trusted = [[CLWhitelist shared] isWhitelisted:app.bundleID];
+        UIContextualAction *wlAction = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+                                                                               title:trusted ? @"移出白名单" : @"加入白名单"
+                                                                             handler:^(UIContextualAction *__unused a, UIView *__unused v, void (^done)(BOOL)) {
+            [[CLWhitelist shared] toggleWhitelistForBundleID:app.bundleID];
+            done(YES);
+        }];
+        wlAction.backgroundColor = trusted ? UIColor.systemOrangeColor : UIColor.systemGreenColor;
+        [actions addObject:wlAction];
+    }
+
+    if (app.container.length && app.hasAccess) {
+        UIContextualAction *browseAction = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+                                                                                   title:@"文件"
+                                                                                 handler:^(UIContextualAction *__unused a, UIView *__unused v, void (^done)(BOOL)) {
+            CLFileManagerViewController *fm = [[CLFileManagerViewController alloc] initWithDirectoryPath:app.container];
+            [self.navigationController pushViewController:fm animated:YES];
+            done(YES);
+        }];
+        browseAction.backgroundColor = UIColor.systemBlueColor;
+        [actions addObject:browseAction];
+    }
+
+    return [UISwipeActionsConfiguration configurationWithActions:actions];
+}
+
 @end
