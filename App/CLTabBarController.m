@@ -33,7 +33,7 @@
                                                          tag:0];
     UINavigationController *cleanNav = [[UINavigationController alloc] initWithRootViewController:cleaner];
     cleanNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"快捷清理"
-                                                        image:[UIImage systemImageNamed:@"trash.fill"]
+                                                        image:[UIImage systemImageNamed:@"sparkles"]
                                                           tag:1];
     UINavigationController *filesNav = [[UINavigationController alloc] initWithRootViewController:files];
     filesNav.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"文件管理"
