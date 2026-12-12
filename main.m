@@ -1977,7 +1977,7 @@ static void cl_attach_settings_button(UIViewController *vc)
                                                            target:nil
                                                            action:nil];
     __weak UIViewController *weakVC = vc;
-    btn.primaryAction = [UIAction actionWithImage:[UIImage systemImageNamed:@"gearshape"] title:@"设置" handler:^(UIAction *__unused a) {
+    btn.primaryAction = [UIAction actionWithTitle:@"设置" image:[UIImage systemImageNamed:@"gearshape"] identifier:nil handler:^(UIAction *__unused a) {
         if (weakVC) cl_present_settings(weakVC);
     }];
     btn.tag = 0x53455454;
