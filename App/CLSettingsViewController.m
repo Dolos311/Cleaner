@@ -92,7 +92,7 @@
             @{@"title": @"Cleaner 版本", @"value": [NSString stringWithFormat:@"v%@ (%@)", version, build]},
             @{@"title": @"Bundle ID", @"value": bundleID},
             @{@"title": @"App Group", @"value": group},
-            @{@"title": @"沙盒后端", @"value": self.backendLabel ?: @"worse_query"},
+            @{@"title": @"沙盒后端", @"value": self.backendLabel ?: @"hotd0g"},
             @{@"title": @"hotd0g 状态", @"value": cl_hotd0g_status_summary()},
         ],
         @[
