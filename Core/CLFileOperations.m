@@ -362,7 +362,7 @@ BOOL cl_file_delete(NSArray<NSString *> *paths, NSString **errorText)
             cl_file_record_history(@"删除", path, nil, NO, @"受保护根目录");
             continue;
         }
-        if (!CLSafetyHasNoSymlinkAncestry(path.stringByDeletingLastPathComponent)) {
+        if (!CLSafetyHasNoSymlinkAncestry(path.stringByDeletingLastPathComponent, NO)) {
             allOk = NO;
             firstErr = firstErr ?: @"路径包含符号链接祖先，已拒绝删除";
             cl_file_record_history(@"删除", path, nil, NO, @"符号链接祖先拒绝");
