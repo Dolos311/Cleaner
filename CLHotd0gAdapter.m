@@ -10,6 +10,7 @@
 
 #import "CLHotd0gAdapter.h"
 #import "WQCore.h"
+#import "WQAccess.h"
 #import <dlfcn.h>
 #import <dirent.h>
 #import <errno.h>
