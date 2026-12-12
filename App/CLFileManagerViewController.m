@@ -94,6 +94,8 @@ static BOOL gClipboardIsMove = NO;
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+    self.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain target:nil action:nil];
     self.tableView.allowsMultipleSelectionDuringEditing = YES;
 
     UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
@@ -130,6 +132,15 @@ static BOOL gClipboardIsMove = NO;
     [super viewWillAppear:animated];
     [self updateNavigationItems];
     [self updateToolbar];
+}
+
+- (void)viewWillDisappear:(BOOL)animated
+{
+    [super viewWillDisappear:animated];
+    UIViewController *top = self.navigationController.topViewController;
+    if (![top isKindOfClass:CLFileManagerViewController.class]) {
+        [self.navigationController setToolbarHidden:YES animated:animated];
+    }
 }
 
 - (void)updateNavigationItems
