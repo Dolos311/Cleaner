@@ -35,7 +35,7 @@ compile_run() {
 # All Core sources are Foundation-only, so the macOS host can compile and run
 # them. CLAppRestoreTests imports Core/CLApp.m directly (for the static
 # cl_restore_plan), so it links the other four Core files only.
-CORE_SOURCES="Core/CLHotd0gAdapter.m Core/CLGrant.m Core/CLScan.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLCache.m Core/CLLaunchServices.m Core/CLApp.m"
+CORE_SOURCES="Core/CLGrant.m Core/CLScan.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLCache.m Core/CLLaunchServices.m Core/CLApp.m"
 compile_run CLSafetyTests $CORE_SOURCES tests/CLSafetyTests.m
 compile_run CLCacheSafetyTests $CORE_SOURCES tests/CLCacheSafetyTests.m
 compile_run CLCacheMeasureTests $CORE_SOURCES tests/CLCacheMeasureTests.m
@@ -47,7 +47,7 @@ compile_run CLGrantCopyTests $CORE_SOURCES tests/CLGrantCopyTests.m
 compile_run CLAppsCopyTests $CORE_SOURCES tests/CLAppsCopyTests.m
 compile_run CLAppSupportTests $CORE_SOURCES tests/CLAppSupportTests.m
 compile_run CLLaunchServicesTests $CORE_SOURCES tests/CLLaunchServicesTests.m
-compile_run CLAppRestoreTests Core/CLHotd0gAdapter.m Core/CLGrant.m Core/CLScan.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLCache.m Core/CLLaunchServices.m tests/CLAppRestoreTests.m
+compile_run CLAppRestoreTests Core/CLGrant.m Core/CLScan.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLCache.m Core/CLLaunchServices.m tests/CLAppRestoreTests.m
 
 printf '\n== Python release and static UI checks ==\n'
 python3 -m unittest discover -s tests -p 'test_*.py' -v > "$OUT/python-tests.log" 2>&1 || {
@@ -89,7 +89,7 @@ EOF
             cat "$OUT/ios-swift.log" >&2
             exit 1
         }
-    SOURCES=(Core/CLHotd0gAdapter.m Core/CLGrant.m Core/CLScan.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLCache.m Core/CLApp.m Core/CLLaunchServices.m Core/CLCustomClean.m Core/CLBackgroundClean.m App/CLUI.m App/CLCleanerViewController.m App/CLFileManagerViewController.m App/CLFileEditorViewController.m App/CLAppsViewController.m App/CLCustomCleanViewController.m App/CLAppActions.m App/CLAppDirectoryViewController.m App/CLHomeViewController.m App/CLSettingsViewController.m App/CLHoneycombContributorsViewController.m App/CLLogViewController.m App/CLRulePickerViewController.m App/CLRuleEditorViewController.m App/CLShortcutsGuideViewController.m App/CLTabBarController.m App/main.m)
+    SOURCES=(Core/CLGrant.m Core/CLScan.m Core/CLWhitelist.m Core/CLFileOperations.m Core/CLCache.m Core/CLApp.m Core/CLLaunchServices.m Core/CLCustomClean.m Core/CLBackgroundClean.m App/CLUI.m App/CLCleanerViewController.m App/CLFileManagerViewController.m App/CLFileEditorViewController.m App/CLAppsViewController.m App/CLCustomCleanViewController.m App/CLAppActions.m App/CLAppDirectoryViewController.m App/CLHomeViewController.m App/CLSettingsViewController.m App/CLHoneycombContributorsViewController.m App/CLLogViewController.m App/CLRulePickerViewController.m App/CLRuleEditorViewController.m App/CLShortcutsGuideViewController.m App/CLTabBarController.m App/main.m)
     FLAGS=(-fobjc-arc -fmodules "-fmodules-cache-path=$OUT/modules-ios" -arch arm64 "-miphoneos-version-min=$MIN_OS" -isysroot "$IOS_SDK" -I Core -I App -I "$OUT" -Wall -Wextra -Werror -O2)
     xcrun --sdk iphoneos clang -fsyntax-only "${FLAGS[@]}" "${SOURCES[@]}" > "$OUT/ios-syntax.log" 2>&1 || {
         cat "$OUT/ios-syntax.log" >&2
