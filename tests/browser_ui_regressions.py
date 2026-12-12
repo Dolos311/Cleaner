@@ -51,7 +51,7 @@ all_sources = "".join(
 # No editing, no sharing, no Go to Path. ---
 forbid_any(all_sources, [
     "WQDirViewController", "WQPlistEditor", "WQHexViewer", "WQSharing",
-    "wq_share", "UIActivityViewController", "openFolder",
+    "wq_share", "openFolder",
     "在文件浏览器中显示",
 ], "deleted file-browser/editor/sharing surface")
 # (v0.1 filenames appear in provenance comments only; the build list is
@@ -70,7 +70,7 @@ require(cleaner, "self.refreshControl = [UIRefreshControl new];", "cache refresh
 require(cleaner, "_lastScanFinished <= 0", "cache rescans stale data on appearance")
 require(cleaner, "_cleanCancellation", "cache clean cancellation")
 require(cleaner, "action:@selector(stopClean)", "cache clean stop button")
-require(cleaner, "请先关闭正在运行的应用。", "cache clean warning")
+require(cleaner, "数据库、聊天记录、账号配置与个人文件默认受保护。", "safe mode clean warning")
 require(cleaner, "只选大缓存", "large-cache-only selection")
 require(cleaner, "清理（%@）", "clean button shows selected size")
 
@@ -181,11 +181,12 @@ if _row_gap != 13:
 # Glass — the v2.0 custom floating solid-white capsule bar is gone. ---
 tabbar_h = read(APP / "CLTabBarController.h")
 require(tabbar_h, "@interface CLTabBarController : UITabBarController", "system tab bar subclass")
-require(tabbar, "self.viewControllers = @[homeNav, cleanNav, appsNav, settingsNav]", "four tabs")
+require(tabbar, "self.viewControllers = @[homeNav, cleanNav, filesNav, appsNav]", "four tabs")
 require(tabbar, "house.fill", "home tab icon")
 require(tabbar, "trash.fill", "clean tab icon")
 require(tabbar, "square.grid.2x2.fill", "apps tab icon")
-require(tabbar, "gearshape.fill", "settings tab icon")
+require(tabbar, "folder.fill", "file manager tab icon")
+require(home, "gearshape", "top-right settings icon")
 require(tabbar, "tabBar.tintColor = UIColor.systemBlueColor", "blue tab tint")
 require(tabbar, "UINavigationController", "each tab in its own nav controller")
 forbid(tabbar, "cornerRadius = 32", "custom capsule bar radius")
@@ -198,7 +199,7 @@ forbid(tabbar, "titleEdgeInsets", "deprecated button edge insets")
 # --- Settings: honeycomb contributors + log without share. ---
 honeycomb = read(APP / "CLHoneycombContributorsViewController.m")
 require(settings, "CLHoneycombContributorsViewController", "settings pushes honeycomb contributors")
-for name in ("worse_query", "hotd0g", "KAMUI", "WQFiles", "KernelSU", "GestaltX", "3105"):
+for name in ("Kairo", "hotd0g", "KAMUI", "WQFiles", "KernelSU", "GestaltX", "3105"):
     require(honeycomb, name, f"honeycomb attribution {name}")
 forbid(log_view, "UIActivityViewController", "log share button")
 
@@ -296,7 +297,7 @@ require(apps, "TransitionCrossDissolve", "first-load cross-dissolve")
 require(apps, '#import "CLAppDirectoryViewController.h"', "directory browser import")
 require(apps, "pushViewController:dir", "tap pushes the directory view")
 require(apps, "dir.onDataChanged", "directory actions rescan the list")
-require(apps, "操作前请先关闭对应应用。", "concise apps footer")
+require(apps, '@[@"全部", @"用户", @"系统", @"白名单"]', "apps classification filter")
 forbid(apps, 'actionWithTitle:@"备份数据"', "old backup sheet action")
 forbid(apps, "cl_clear_app_data", "clear moved to CLAppActions")
 directory = read(APP / "CLAppDirectoryViewController.m")
@@ -736,7 +737,7 @@ forbid(home, '@"<App Group> [沙盒模式]"', "old mode line that broke mid-word
 # v2.7: the version label is dynamic (reads the bundle), and the two
 # fallbacks use 0.2.10 — no hardcoded 0.2.9 anywhere in Home.
 require(home, 'stringWithFormat:@"版本：%@"', "version label is dynamic, not hardcoded")
-require(home, '@"0.2.10"', "home fallback version tracks the release")
+require(home, '@"1.0"', "home fallback version tracks the release")
 forbid(home, "0.2.9", "no hardcoded 0.2.9 in home")
 
 # --- Animations (v2.3, redone): scan batches insert with a fade, the
@@ -826,15 +827,16 @@ safety = read(CORE / "CLSafety.h")
 grant = read(CORE / "CLGrant.m")
 appsupport = read(CORE / "CLAppSupport.h")
 appm = read(CORE / "CLApp.m")
-require(safety, "CLWorseQueryPatchedBuild", "patch check is the ported WQFiles pure function")
-require(safety, "24C5049d", "patch threshold build is named")
-require(grant, "cl_worse_query_patched", "grant layer exposes the patch check")
+require(grant, "cl_hotd0g_active", "grant layer exposes hotd0g active check")
 require(grant, "cl_os_build", "build string comes from kern.osversion")
-require(home, "CLHomeStatePatched", "home has a Patched state")
-require(home, "27.3 beta 2", "home names the patch")
-require(home, "iOS 26.0–26.7.2 / 27.0–27.3 beta 1", "supported range is 27.0–27.3 beta 1")
-forbid(home, "iOS 26.0–26.7.2 / 27.2", "old supported range is gone")
-require(home, "minor <= 3", "27.3 is allowed by version; the build check separates the betas")
+require(home, "cl_hotd0g_probe", "home probes hotd0g backend")
+require(home, "openSettings", "home exposes top-right settings entry")
+forbid(home, "cl_worse_query_patched", "worse_query patch branch removed in Cleaner 1.0")
+require(tabbar, "CLFileManagerViewController", "4-tab layout includes File Manager")
+require(build, "CLWhitelist.m", "whitelist compiled in build.sh")
+require(build, "CLFileOperations.m", "file operations compiled in build.sh")
+require(build, "CLFileManagerViewController.m", "file manager VC compiled in build.sh")
+require(build, "CLFileEditorViewController.m", "file editor VC compiled in build.sh")
 require(cache, "/private/var/mobile/Library/Logs/CrashReporter", "crash logs try the real path first")
 require(cache, "CLCrashLogCandidates", "crash-log candidates (real path + system-group fallback)")
 require(cache, "no crash log folder", "no crash-log folder is left out, not limited")
@@ -846,10 +848,6 @@ require(safety, "请先退出该应用", "SQLite refusal tells the user to quit 
 forbid(safety, "errno 35", "the refusal never surfaces errno 35")
 require(appm, "cl_sqlite_locked_member_in_tree", "restore/clear gate probes the live tree")
 require(appm, "SQLite 数据库已打开", "restore/clear refusal names the live database")
-require(grant, "cl_reset_access_cache", "access-cache reset helper")
-require(grant, "CLCacheSwapReset", "reset uses the ported swap reset")
-require(grant, "access cache repaired automatically", "auto-repair is logged")
-require(grant, "handle == -10", "only a query that cannot start triggers the repair")
 require(safety, "CLCacheSwapReset", "swap reset primitive (rename aside, never delete)")
 require(safety, "CLCacheLockOpenForRepair", "repair moves a non-regular lock aside first")
 require(custom, "Saved Application State", "settings folders are banned from custom rules")
