@@ -67,6 +67,7 @@ static BOOL gClipboardIsMove = NO;
     CLFileSortMode _sortMode;
     BOOL _ascending;
     BOOL _loading;
+    BOOL _needsDefaultRootSelection;
     UILabel *_pathHeaderLabel;
     NSDateFormatter *_dateFormatter;
 }
@@ -76,17 +77,27 @@ static BOOL gClipboardIsMove = NO;
     return [self initWithDirectoryPath:nil];
 }
 
+- (NSString *)displayTitleForPath:(NSString *)path
+{
+    if ([path isEqualToString:@"/"]) return @"根目录";
+    if ([path isEqualToString:@"/private/var/mobile/Media"]) return @"媒体目录";
+    if ([path isEqualToString:@"/private/var/mobile/Containers/Data/Application"]) return @"应用容器";
+    if ([path isEqualToString:@"/private/var/mobile/Containers/Shared/AppGroup"]) return @"共享容器";
+    if ([path isEqualToString:@"/private/var/mobile"]) return @"Mobile 主目录";
+    return path.lastPathComponent.length ? path.lastPathComponent : @"文件管理";
+}
+
 - (instancetype)initWithDirectoryPath:(NSString *)path
 {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
-        NSString *defaultPath = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject ?: NSHomeDirectory();
-        _currentPath = path.length ? [path copy] : defaultPath;
+        _needsDefaultRootSelection = (path.length == 0);
+        _currentPath = path.length ? [path copy] : @"/private/var/mobile/Media";
         _sortMode = CLFileSortName;
         _ascending = YES;
         _dateFormatter = [NSDateFormatter new];
         _dateFormatter.dateFormat = @"yyyy-MM-dd HH:mm";
-        self.title = [_currentPath isEqualToString:@"/"] ? @"根目录" : (_currentPath.lastPathComponent.length ? _currentPath.lastPathComponent : @"文件管理");
+        self.navigationItem.title = [self displayTitleForPath:_currentPath];
     }
     return self;
 }
@@ -256,8 +267,9 @@ static BOOL gClipboardIsMove = NO;
 - (void)switchToDirectory:(NSString *)path
 {
     if (!path.length) return;
+    _needsDefaultRootSelection = NO;
     _currentPath = [path copy];
-    self.title = [_currentPath isEqualToString:@"/"] ? @"根目录" : (_currentPath.lastPathComponent.length ? _currentPath.lastPathComponent : @"文件管理");
+    self.navigationItem.title = [self displayTitleForPath:_currentPath];
     [self reloadDirectory];
 }
 
@@ -269,11 +281,56 @@ static BOOL gClipboardIsMove = NO;
     CLFileSortMode mode = _sortMode;
     BOOL asc = _ascending;
     NSString *q = _query;
+    BOOL pickDefaultRoot = _needsDefaultRootSelection && !q.length;
     dispatch_async(cl_io(), ^{
+        NSString *resolvedPath = path;
         NSString *err = nil;
-        NSArray<CLFileEntry *> *list = cl_file_list_directory(path, mode, asc, q, &err);
+        NSArray<CLFileEntry *> *list = nil;
+        if (pickDefaultRoot) {
+            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject ?: NSHomeDirectory();
+            NSArray<NSString *> *candidates = @[
+                @"/private/var/mobile/Media",
+                @"/private/var/mobile/Containers/Data/Application",
+                @"/private/var/mobile/Containers/Shared/AppGroup",
+                @"/private/var/mobile",
+                docs
+            ];
+            NSString *firstReadablePath = nil;
+            NSArray<CLFileEntry *> *firstReadableList = nil;
+            for (NSString *cand in candidates) {
+                NSString *candErr = nil;
+                NSArray<CLFileEntry *> *candList = cl_file_list_directory(cand, mode, asc, q, &candErr);
+                if (candList) {
+                    if (!firstReadableList) {
+                        firstReadablePath = cand;
+                        firstReadableList = candList;
+                    }
+                    if (candList.count > 0) {
+                        resolvedPath = cand;
+                        list = candList;
+                        err = nil;
+                        break;
+                    }
+                } else if (!err) {
+                    err = candErr;
+                }
+            }
+            if (!list && firstReadableList) {
+                resolvedPath = firstReadablePath;
+                list = firstReadableList;
+                err = nil;
+            }
+        } else {
+            list = cl_file_list_directory(path, mode, asc, q, &err);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_loading = NO;
+            if (pickDefaultRoot) {
+                self->_needsDefaultRootSelection = NO;
+                self->_currentPath = [resolvedPath copy];
+                self->_pathHeaderLabel.text = self->_currentPath;
+                self.navigationItem.title = [self displayTitleForPath:self->_currentPath];
+            }
             self->_entries = list ?: @[];
             self->_errorMessage = list ? nil : (err ?: @"当前权限不允许访问该目录");
             [self.refreshControl endRefreshing];
@@ -571,7 +628,7 @@ static BOOL gClipboardIsMove = NO;
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.textLabel.text = _loading ? @"正在读取…" : (_errorMessage.length ? @"无法访问此目录" : @"空文件夹");
-        cell.detailTextLabel.text = _errorMessage;
+        cell.detailTextLabel.text = _errorMessage.length ? _errorMessage : (_loading ? nil : @"可点击左上角目录图标切换至媒体目录或应用容器");
         cell.detailTextLabel.numberOfLines = 0;
         cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
         return cell;
