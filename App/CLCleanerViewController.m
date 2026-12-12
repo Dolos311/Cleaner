@@ -137,18 +137,30 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
 // Summary card: reclaimable total, a bar for the selected share, status.
 // doneView (v2.3) is the green check that springs in when a clean finishes.
 @interface CLSummaryCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *stateBadgeView;
 @property (nonatomic, strong) UILabel *captionLabel, *totalLabel, *statusLabel;
 @property (nonatomic, strong) UIProgressView *bar;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIImageView *doneView;
+- (void)applyStateMode:(NSInteger)mode;
 @end
 
-@implementation CLSummaryCell
+@implementation CLSummaryCell {
+    NSInteger _lastMode;
+}
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
 {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _lastMode = -1;
+        _stateBadgeView = [UIImageView new];
+        _stateBadgeView.contentMode = UIViewContentModeScaleAspectFit;
+        _stateBadgeView.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [_stateBadgeView.widthAnchor constraintEqualToConstant:20],
+            [_stateBadgeView.heightAnchor constraintEqualToConstant:20],
+        ]];
         _captionLabel = [UILabel new];
         _captionLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
         _captionLabel.textColor = UIColor.secondaryLabelColor;
@@ -158,13 +170,15 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
         _totalLabel.adjustsFontForContentSizeCategory = YES;
         _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
         _bar.progressTintColor = UIColor.systemBlueColor;
+        _bar.layer.cornerRadius = 3;
+        _bar.clipsToBounds = YES;
         _statusLabel = [UILabel new];
         _statusLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
         _statusLabel.textColor = UIColor.secondaryLabelColor;
         _statusLabel.numberOfLines = 0;
         _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
         _spinner.hidesWhenStopped = YES;
-        _doneView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+        _doneView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.seal.fill"]];
         _doneView.tintColor = UIColor.systemGreenColor;
         _doneView.contentMode = UIViewContentModeScaleAspectFit;
         _doneView.hidden = YES;
@@ -173,7 +187,7 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
             [_doneView.widthAnchor constraintEqualToConstant:28],
             [_doneView.heightAnchor constraintEqualToConstant:28],
         ]];
-        UIStackView *captionRow = [[UIStackView alloc] initWithArrangedSubviews:@[_captionLabel, _doneView, _spinner]];
+        UIStackView *captionRow = [[UIStackView alloc] initWithArrangedSubviews:@[_stateBadgeView, _captionLabel, _doneView, _spinner]];
         captionRow.spacing = 8;
         captionRow.alignment = UIStackViewAlignmentCenter;
         UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[captionRow, _totalLabel, _bar, _statusLabel]];
@@ -191,6 +205,43 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
         ]];
     }
     return self;
+}
+
+- (void)applyStateMode:(NSInteger)mode
+{
+    if (_lastMode == mode) return;
+    _lastMode = mode;
+    [_stateBadgeView.layer removeAllAnimations];
+    if (mode == 1) { // scanning
+        _stateBadgeView.image = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
+        _stateBadgeView.tintColor = UIColor.systemBlueColor;
+        CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        spin.fromValue = @0;
+        spin.toValue = @(M_PI * 2.0);
+        spin.duration = 1.25;
+        spin.repeatCount = HUGE_VALF;
+        [_stateBadgeView.layer addAnimation:spin forKey:@"cl_scan_spin"];
+        _bar.progressTintColor = UIColor.systemBlueColor;
+    } else if (mode == 2) { // cleaning
+        _stateBadgeView.image = [UIImage systemImageNamed:@"sparkles"];
+        _stateBadgeView.tintColor = UIColor.systemOrangeColor;
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.fromValue = @0.90;
+        pulse.toValue = @1.14;
+        pulse.duration = 0.55;
+        pulse.autoreverses = YES;
+        pulse.repeatCount = HUGE_VALF;
+        [_stateBadgeView.layer addAnimation:pulse forKey:@"cl_clean_pulse"];
+        _bar.progressTintColor = UIColor.systemOrangeColor;
+    } else if (mode == 3) { // done
+        _stateBadgeView.image = [UIImage systemImageNamed:@"checkmark.seal.fill"];
+        _stateBadgeView.tintColor = UIColor.systemGreenColor;
+        _bar.progressTintColor = UIColor.systemGreenColor;
+    } else { // idle
+        _stateBadgeView.image = [UIImage systemImageNamed:@"tray.full.fill"];
+        _stateBadgeView.tintColor = UIColor.systemBlueColor;
+        _bar.progressTintColor = UIColor.systemBlueColor;
+    }
 }
 
 @end
@@ -536,6 +587,7 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
         for (CLCacheItem *it in _items) { total += it.bytes; if (it.selected) { selected += it.bytes; n++; } }
         BOOL busy = _scanning || _cleaning;
         cell.captionLabel.text = busy ? (_cleaning ? @"正在清理…" : @"正在扫描…") : @"可清理";
+        [cell applyStateMode:_cleaning ? 2 : (_scanning ? 1 : (_result ? 3 : 0))];
         if (busy) [cell.spinner startAnimating]; else [cell.spinner stopAnimating];
         // The success check is transient: a reused cell always starts hidden;
         // the spring animation after a successful clean unhides the visible one.
@@ -568,17 +620,26 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
                                  trusted ? @" · 已信任" : @"",
                                  item.limited ? @" · 访问受限" : @""];
     }
-    cell.sizeLabel.text = cl_size_text(item.bytes);
-    cell.iconView.image = cl_app_icon(item.bundleID)
-        ?: [UIImage systemImageNamed:item.bundleID ? @"app.dashed" : @"exclamationmark.triangle"];
-    cell.iconView.tintColor = UIColor.secondaryLabelColor;
-    // v2.3 cleaning states: the row being cleaned shows a spinner in the
-    // check's slot; a cleaned row shows a green check; otherwise the
-    // selection check as before.
-    if (item == _cleaningItem) {
+    BOOL isCleaningRow = (item == _cleaningItem);
+    BOOL isCleanedRow = [_cleanedItems containsObject:item];
+    cell.sizeLabel.text = isCleanedRow ? @"已清理" : cl_size_text(item.bytes);
+    cell.sizeLabel.textColor = isCleanedRow ? UIColor.systemGreenColor : UIColor.labelColor;
+    NSString *fallbackIcon = item.crashLogs ? @"doc.text.magnifyingglass"
+        : (item.bundleID ? @"puzzlepiece.extension.fill" : @"folder.badge.gearshape");
+    cell.iconView.image = cl_app_icon(item.bundleID) ?: [UIImage systemImageNamed:fallbackIcon];
+    cell.iconView.tintColor = isCleaningRow ? UIColor.systemOrangeColor : UIColor.secondaryLabelColor;
+    [cell.iconView.layer removeAnimationForKey:@"cl_row_pulse"];
+    if (isCleaningRow) {
         cell.checkView.hidden = YES;
         [cell.cleanSpinner startAnimating];
-    } else if ([_cleanedItems containsObject:item]) {
+        CABasicAnimation *rowPulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        rowPulse.fromValue = @1.0;
+        rowPulse.toValue = @0.45;
+        rowPulse.duration = 0.45;
+        rowPulse.autoreverses = YES;
+        rowPulse.repeatCount = HUGE_VALF;
+        [cell.iconView.layer addAnimation:rowPulse forKey:@"cl_row_pulse"];
+    } else if (isCleanedRow) {
         [cell.cleanSpinner stopAnimating];
         cell.checkView.hidden = NO;
         cell.checkView.image = [UIImage systemImageNamed:@"checkmark.circle.fill"];
@@ -821,9 +882,15 @@ static NSString *CLCacheConfirmationScope(NSArray<CLCacheItem *> *items)
                                           withRowAnimation:UITableViewRowAnimationFade];
                     CLCleanerCell *cell = (CLCleanerCell *)[self.tableView cellForRowAtIndexPath:ip];
                     if (cell && itemOk) {
-                        cell.checkView.transform = CGAffineTransformMakeScale(0.45, 0.45);
-                        [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:0.62
-                                  initialSpringVelocity:0.5 options:0 animations:^{
+                        [UIView transitionWithView:cell.sizeLabel duration:0.28
+                                           options:UIViewAnimationOptionTransitionCrossDissolve
+                                        animations:^{
+                            cell.sizeLabel.text = @"已清理";
+                            cell.sizeLabel.textColor = UIColor.systemGreenColor;
+                        } completion:nil];
+                        cell.checkView.transform = CGAffineTransformMakeScale(0.35, 0.35);
+                        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.58
+                                  initialSpringVelocity:0.6 options:0 animations:^{
                             cell.checkView.transform = CGAffineTransformIdentity;
                         } completion:nil];
                         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
