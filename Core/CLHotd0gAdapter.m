@@ -115,10 +115,9 @@ static BOOL hd_connect_internal(BOOL forceRefresh)
         [lock unlock];
         return ok;
     }
-    if (gHDConnectAttempted && !forceRefresh) {
-        BOOL ok = gHDConnectSucceeded;
+    if (gHDConnectAttempted && gHDConnectSucceeded && !forceRefresh) {
         [lock unlock];
-        return ok;
+        return YES;
     }
 
     gHDConnectAttempted = YES;
@@ -440,16 +439,12 @@ static BOOL hd_fp_carrier(NSData **outBM, NSString **outBlob)
     dispatch_once(&once, ^{ carrierLock = [NSLock new]; });
 
     [carrierLock lock];
-    if (attempted) {
-        BOOL ok = (bm != nil && blob != nil);
-        if (ok) {
-            if (outBM) *outBM = bm;
-            if (outBlob) *outBlob = blob;
-        }
+    if (attempted && bm != nil && blob != nil) {
+        if (outBM) *outBM = bm;
+        if (outBlob) *outBlob = blob;
         [carrierLock unlock];
-        return ok;
+        return YES;
     }
-    attempted = YES;
 
     NSString *docsPath = @"/private/var/mobile/Library/Mobile Documents";
     NSURL *docsURL = [NSURL fileURLWithPath:docsPath];
@@ -483,6 +478,7 @@ static BOOL hd_fp_carrier(NSData **outBM, NSString **outBlob)
         (void)sandbox_extension_release(docsHandle);
     }
     BOOL ok = (bm != nil && blob != nil);
+    if (ok) attempted = YES;
     if (ok) {
         if (outBM) *outBM = bm;
         if (outBlob) *outBlob = blob;
