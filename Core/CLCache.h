@@ -33,6 +33,14 @@ BOOL cl_purge_contents(NSString *dir, unsigned long long *freed);
 BOOL cl_purge_contents_cancellable(NSString *dir, unsigned long long *freed,
                                    CLScanCancellation *_Nullable cancellation);
 
+// Safe-mode purge: walks targetDir inside containerPath and deletes ONLY items
+// classified as NormalCache or TempFile by cl_classify_data_safety(). Protected
+// items (databases, chat history, account configs, user files, unknown) are
+// skipped and counted in *protectedSkipped.
+BOOL cl_purge_safe_target(NSString *targetDir, NSString *containerPath, BOOL appWhitelisted,
+                          unsigned long long *freed, NSUInteger *_Nullable protectedSkipped,
+                          CLScanCancellation *_Nullable cancellation);
+
 // fd-based size measurement of a tree, never following symlinks (v2.3,
 // borrowed from YangJiiii/3105 — see docs/GITHUB-RESEARCH-v2.3.md). *bytes
 // receives the total (0 when missing/limited); *subdirsOut, when non-NULL,
