@@ -16,7 +16,6 @@
 #import "CLGrant.h"
 #import "CLCache.h"
 #import "CLSafety.h"
-#import "CLHotd0gAdapter.h"
 
 
 #import <dlfcn.h>
@@ -104,10 +103,9 @@ NSString *cl_app_group(void)
     return group;
 }
 
-#pragma mark - hotd0g + worse_query sandbox grant
+#pragma mark - worse_query sandbox grant
 
 static void cl_release_handle(int64_t handle);
-static NSString *gCLActiveBackend = nil;
 
 NSString *cl_os_build(void)
 {
@@ -116,27 +114,20 @@ NSString *cl_os_build(void)
     return sysctlbyname("kern.osversion", build, &len, NULL, 0) == 0 ? @(build) : nil;
 }
 
-static BOOL cl_wq_supported(void)
+BOOL cl_worse_query_patched(void)
 {
     NSString *build = cl_os_build();
-    return !(build && CLWorseQueryPatchedBuild(build));
+    return build ? CLWorseQueryPatchedBuild(build) : NO;
+}
+
+static BOOL cl_wq_supported(void)
+{
+    return !cl_worse_query_patched();
 }
 
 BOOL cl_system_areas_reachable(void)
 {
-    if (cl_hotd0g_is_available()) return YES;
-    return cl_wq_supported() && NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27;
-}
-
-BOOL cl_hotd0g_active(void)
-{
-    return cl_hotd0g_is_available();
-}
-
-NSString *cl_active_sandbox_backend(void)
-{
-    if (gCLActiveBackend.length) return gCLActiveBackend;
-    return cl_hotd0g_is_available() ? @"hotd0g" : @"受限";
+    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27;
 }
 
 typedef void *(*cq_create_fn)(void);
@@ -346,17 +337,7 @@ BOOL cl_grant(NSString *path)
         [gCLGrants removeObjectForKey:oldest];
         [gCLGrantOrder removeObjectAtIndex:0];
     }
-    NSString *hdErr = nil;
-    int64_t handle = cl_hotd0g_grant_path(key, &hdErr);
-    if (handle >= 0) {
-        gCLActiveBackend = @"hotd0g";
-    } else {
-        if (hdErr.length) {
-            cl_log(@"hotd0g grant failed for %@, falling back to worse_query: %@", key, hdErr);
-        }
-        handle = cl_wq_grant(key);
-        if (handle >= 0) gCLActiveBackend = @"worse_query";
-    }
+    int64_t handle = cl_wq_grant(key);
     if (handle >= 0) {  // failures are retried next time
         gCLGrants[key] = @(handle);
         [gCLGrantOrder addObject:key];
