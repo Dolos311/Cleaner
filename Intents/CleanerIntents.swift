@@ -89,7 +89,7 @@ struct CleanCacheIntent: AppIntent {
         // The clean does filesystem work synchronously — run it off the
         // intent's thread on a background queue.
         let result: [String: Any] = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            DispatchQueue.global(qos: .userInitiated).async {
                 let raw = CLBackgroundCleanRun(25.0)
                 continuation.resume(returning: raw as? [String: Any] ?? [:])
             }
