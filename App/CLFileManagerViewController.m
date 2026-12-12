@@ -158,7 +158,7 @@ static BOOL gClipboardIsMove = NO;
     }];
     UIMenu *rootsMenu = [UIMenu menuWithTitle:@"目录导航" children:@[
         upAction,
-        [UIMenu menuWithTitle:@"常用位置" options:UIMenuOptionsDisplayInline children:rootActions],
+        [UIMenu menuWithTitle:@"常用位置" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:rootActions],
     ]];
 
     UIBarButtonItem *navBtn = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder.badge.gearshape"]
@@ -648,7 +648,7 @@ contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
     (void)point;
     if (_errorMessage.length || !_entries.count || indexPath.row >= (NSInteger)_entries.count) return nil;
     CLFileEntry *e = _entries[indexPath.row];
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *__unused(NSArray<UIMenuElement *> *suggestedActions) {
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *__unused suggestedActions) {
         return [UIMenu menuWithTitle:e.name children:@[
             [UIAction actionWithTitle:@"详情" image:[UIImage systemImageNamed:@"info.circle"] identifier:nil handler:^(__kindof UIAction *__unused a) {
                 [self showDetailsForEntry:e];
