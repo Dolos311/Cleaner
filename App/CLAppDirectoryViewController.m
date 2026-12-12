@@ -84,6 +84,8 @@ static BOOL cl_path_inside_container(NSString *path, NSString *container)
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+    self.navigationItem.backBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain target:nil action:nil];
     self.title = self.isRoot ? _app.name : _path.lastPathComponent;
     [self rebuildNavButtons];
     [self reloadListing];
