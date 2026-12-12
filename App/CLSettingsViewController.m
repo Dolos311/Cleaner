@@ -8,7 +8,6 @@
 #import "CLShortcutsGuideViewController.h"
 #import "CLHoneycombContributorsViewController.h"
 #import "CLGrant.h"
-#import "CLHotd0gAdapter.h"
 
 @interface CLSettingsViewController ()
 @property (nonatomic, strong) NSArray<NSArray<NSDictionary *> *> *sections;
@@ -27,7 +26,7 @@
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.backendLabel = cl_active_sandbox_backend();
+    self.backendLabel = cl_worse_query_patched() ? @"系统已修补" : @"worse_query";
     [self reloadSections];
 
     NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
@@ -69,16 +68,7 @@
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSString *backend = cl_active_sandbox_backend();
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (![backend isEqualToString:self.backendLabel]) {
-                self.backendLabel = backend;
-                [self reloadSections];
-                [self.tableView reloadData];
-            }
-        });
-    });
+
 }
 
 - (void)reloadSections
@@ -92,8 +82,7 @@
             @{@"title": @"Cleaner 版本", @"value": [NSString stringWithFormat:@"v%@ (%@)", version, build]},
             @{@"title": @"Bundle ID", @"value": bundleID},
             @{@"title": @"App Group", @"value": group},
-            @{@"title": @"沙盒后端", @"value": self.backendLabel ?: @"hotd0g"},
-            @{@"title": @"hotd0g 状态", @"value": cl_hotd0g_status_summary()},
+            @{@"title": @"沙盒后端", @"value": self.backendLabel ?: @"worse_query"},
         ],
         @[
             @{@"title": @"快捷指令", @"action": @"shortcuts-guide"},
