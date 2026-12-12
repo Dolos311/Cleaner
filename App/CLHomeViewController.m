@@ -37,6 +37,7 @@
 #import "CLCache.h"
 #import "CLGrant.h"
 #import "CLHotd0gAdapter.h"
+#import "CLSettingsViewController.h"
 #import "CLUI.h"
 #import <sys/sysctl.h>
 
@@ -122,7 +123,6 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     CLHomeStateRestricted,
     CLHomeStateUnauthorized,
     CLHomeStateUnsupported,
-    CLHomeStatePatched,
 };
 
 @interface CLHomeViewController ()
@@ -153,10 +153,23 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
 
 @implementation CLHomeViewController
 
+- (void)openSettings
+{
+    CLSettingsViewController *settings = [CLSettingsViewController new];
+    settings.hidesBottomBarWhenPushed = YES;
+    [self.navigationController pushViewController:settings animated:YES];
+}
+
 - (void)viewDidLoad
 {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    UIBarButtonItem *settingsBtn = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
+                                                                    style:UIBarButtonItemStylePlain
+                                                                   target:self
+                                                                   action:@selector(openSettings)];
+    settingsBtn.accessibilityLabel = @"设置";
+    self.navigationItem.rightBarButtonItem = settingsBtn;
     [self buildUI];
     [self refreshFromStore];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshFromStore)
@@ -229,7 +242,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     [self.scrollView.refreshControl endRefreshing];
 }
 
-// The grant probe: App Group present, but can worse_query actually issue an
+// The grant probe: check hotd0g availability and sandbox grant.
 // extension? Ask for one on our own container (always grantable when the
 // mechanism works). Runs once per launch, off the main thread.
 - (void)runGrantProbe
@@ -237,7 +250,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     if (self.probeStarted) return;
     self.probeStarted = YES;
     dispatch_async(cl_io(), ^{
-        BOOL hd = cl_hotd0g_is_available();
+        BOOL hd = cl_hotd0g_probe(NO);
         BOOL ok = cl_grant([NSHomeDirectory() stringByResolvingSymlinksInPath]);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.hotd0gAvailable = hd;
@@ -260,7 +273,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
 
 - (void)refreshStatus
 {
-    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"0.2.10";
+    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
     BOOL supported = cl_system_supported();
     BOOL hasGroup = cl_app_group() != nil;
     CLHomeState previousState = self.state;
@@ -271,8 +284,6 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
         [self runGrantProbe];
     } else if (self.hotd0gAvailable) {
         self.state = CLHomeStateAuthorized;
-    } else if (cl_worse_query_patched()) {
-        self.state = CLHomeStatePatched;
     } else if (!hasGroup) {
         self.state = CLHomeStateUnauthorized;
     } else {
@@ -307,7 +318,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
             self.statusIconView.image = [UIImage systemImageNamed:@"exclamationmark.triangle.fill"];
             self.statusIconView.tintColor = UIColor.systemOrangeColor;
             self.warningCard.backgroundColor = [self cardColorLight:0xFFF3D6 dark:0x3A2E12];
-            self.warningLabel.text = @"App Group 已拿到，但沙盒授权探针失败：worse_query 无法签发访问权限，扫描和清理可能不可用。请重新签名安装，或查看日志。";
+            self.warningLabel.text = @"hotd0g 沙盒授权探针失败，扫描和清理可能受限。请检查权限或查看日志。";
             self.warningCard.hidden = NO;
             break;
         case CLHomeStateUnauthorized:
@@ -337,24 +348,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
             self.statusIconView.image = [UIImage systemImageNamed:@"xmark.octagon.fill"];
             self.statusIconView.tintColor = UIColor.systemRedColor;
             self.warningCard.backgroundColor = [self cardColorLight:0xF9DEDC dark:0x5C1A1A];
-            self.warningLabel.text = @"当前系统版本不在支持范围内（iOS 26.0–26.7.2 / 27.0–27.3 beta 1）。";
-            self.warningCard.hidden = NO;
-            break;
-        case CLHomeStatePatched:
-            self.statusCard.backgroundColor = [self cardColorLight:0xF9DEDC dark:0x5C1A1A];
-            self.statusTitleLabel.text = @"已修复";
-            self.statusTitleLabel.textColor = UIColor.labelColor;
-            self.statusModeLabel.text = @"worse_query 已被修复";
-            self.statusModeLabel.textColor = UIColor.labelColor;
-            self.statusVersionLabel.textColor = UIColor.labelColor;
-            self.checkBadgeView.hidden = YES;
-            self.statusIconView.hidden = NO;
-            self.statusIconView.image = [UIImage systemImageNamed:@"xmark.octagon.fill"];
-            self.statusIconView.tintColor = UIColor.systemRedColor;
-            self.warningCard.backgroundColor = [self cardColorLight:0xF9DEDC dark:0x5C1A1A];
-            self.warningLabel.text = [NSString stringWithFormat:
-                @"Apple 已在 iOS 27.3 beta 2（build 24C5049d）及之后修复了 worse_query，当前系统 build %@ 不受支持。扫描和清理不可用，这不是签名或 App Group 的问题，重装也修不好。",
-                cl_os_build() ?: @"?"];
+            self.warningLabel.text = @"当前系统版本不在 hotd0g 支持范围内（iOS 15.0–27.3）。";
             self.warningCard.hidden = NO;
             break;
         case CLHomeStateChecking:
@@ -428,16 +422,12 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
             // Probe in flight; ignore the tap until the state is known.
             break;
         case CLHomeStateUnauthorized:
-        case CLHomeStateUnsupported:
-        case CLHomeStatePatched: {
+        case CLHomeStateUnsupported: {
             NSString *title = self.state == CLHomeStateUnauthorized
-                ? @"未获得 App Group 权限" : (self.state == CLHomeStatePatched
-                ? @"worse_query 已被修复" : @"当前系统不受支持");
+                ? @"未获得 App Group 权限" : @"当前系统不受支持";
             NSString *message = self.state == CLHomeStateUnauthorized
-                ? @"Cleaner 需要 App Group 才能访问其它应用的容器。请用保留 App Group 的方式重新签名安装（AltStore / SideStore 会自动创建）。仍可前往清理页查看，但扫描会失败。"
-                : (self.state == CLHomeStatePatched
-                ? [NSString stringWithFormat:@"Apple 已在 iOS 27.3 beta 2（build 24C5049d）及之后修复了 worse_query，当前系统 build %@ 不受支持。这不是签名问题，重装也修不好。仍可前往清理页查看，但扫描会失败。", cl_os_build() ?: @"?"]
-                : @"当前系统版本不在支持范围内（iOS 26.0–26.7.2 / 27.0–27.3 beta 1），worse_query 可能已被修复。仍可前往清理页查看，但扫描会失败。");
+                ? @"Cleaner 需要 App Group 或 hotd0g 授权才能访问其它应用的容器。仍可前往清理页查看，但扫描可能受限。"
+                : @"当前系统版本不在 hotd0g 支持范围内（iOS 15.0–27.3）。仍可前往清理页查看，但扫描可能受限。";
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message
                                                                     preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -597,7 +587,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     self.statusModeLabel = [self makeLabel:@"沙盒模式" font:[UIFont systemFontOfSize:15 weight:UIFontWeightMedium]
                                      color:UIColor.labelColor];
     self.statusModeLabel.numberOfLines = 2;
-    self.statusVersionLabel = [self makeLabel:[NSString stringWithFormat:@"版本：%@", NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"0.2.10"] font:[UIFont systemFontOfSize:15 weight:UIFontWeightRegular]
+    self.statusVersionLabel = [self makeLabel:[NSString stringWithFormat:@"版本：%@", NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0"] font:[UIFont systemFontOfSize:15 weight:UIFontWeightRegular]
                                         color:UIColor.labelColor];
     UIStackView *statusTexts = [[UIStackView alloc] initWithArrangedSubviews:@[
         self.statusTitleLabel, self.statusModeLabel, self.statusVersionLabel]];
@@ -683,10 +673,10 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
     UIView *info = [UIView new];
     info.backgroundColor = UIColor.systemBackgroundColor;
     info.layer.cornerRadius = 28;
-    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"0.2.10";
+    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"1.0";
     NSString *build = NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"1";
     self.groupStatusValueLabel = [UILabel new];
-    self.sandboxBackendValueLabel = [self makeLabel:@"worse_query · hotd0g"
+    self.sandboxBackendValueLabel = [self makeLabel:@"hotd0g"
                                                font:[UIFont systemFontOfSize:15]
                                               color:UIColor.secondaryLabelColor];
     NSArray<UIView *> *rows = @[
@@ -704,7 +694,7 @@ typedef NS_ENUM(NSInteger, CLHomeState) {
         [self makeInfoRowWithIcon:@"lock.shield.fill" title:@"App Group 状态"
                        valueLabel:self.groupStatusValueLabel],
         [self makeInfoRowWithIcon:@"checkmark.shield.fill" title:@"支持范围"
-                       valueLabel:[self makeLabel:@"iOS 15.0–27.3 (hotd0g / worse_query)"
+                       valueLabel:[self makeLabel:@"iOS 15.0–27.3 (hotd0g)"
                                              font:[UIFont systemFontOfSize:15] color:UIColor.secondaryLabelColor]],
     ];
     UIStackView *infoStack = [[UIStackView alloc] initWithArrangedSubviews:rows];
